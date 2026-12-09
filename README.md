@@ -4,6 +4,7 @@ Native FL Studio **internal controller** įskiepis (tylus generatorius): Macro r
 
 - Projekto aplankas: „Žirnis“; DLL: `Bimbieras_x64.dll`; diegimo aplankas: `Bimbieras`.
 - Licencija: **GPL v3** (JUCE naudojama GPLv3 opcija).
+- **Šaltinis GitHub'e: <https://github.com/eigulys/Bimbieras>** (`origin`, šaka `main`). Darbo sesijos pabaigoje pakeitimai commit'inami ir push'inami į `origin/main` kartu su `HANDOFF.md` atnaujinimu — tvarka `HANDOFF.md` „Sesijos pabaiga“.
 - Sprendimų istorija: `GRILLING.md`; architektūra: `ARCHITECTURE.md`; SDK faktai: `SDK-RESEARCH.md`, `SDK-RESEARCH-GENERATOR.md`.
 
 ## Reikalavimai

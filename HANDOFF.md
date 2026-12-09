@@ -7,6 +7,7 @@
 - **Pagrindinės funkcijos vartotojo patvirtintos veikiančiomis** FL 2026 („funkciškai kol kas viskas atrodo gerai“). MVP + 2a–2d + 7 rato UX + **8 rato UI/semantikos pataisymai** įgyvendinti.
 - **Unit testai žali: 288 patikros, 0 klaidų** (`build\BimbierasTests.exe`; buvo 260).
 - **DLL šviežia:** `build\dist\Bimbieras_x64.dll` (Release x64), `build.bat` žalias.
+- **GitHub:** `origin` = `https://github.com/eigulys/Bimbieras.git`, šaka `main`. **Kiekviena sesija pabaigoje commit'ina ir push'ina savo pakeitimus į `origin/main` kartu su handoff atnaujinimu** (žr. „Sesijos pabaiga“).
 - **Šios sesijos pakeitimai (8 ratas, pagal vartotojo sąrašą + `User/pataisyk1.png`):**
   1. **Smoothing tik X/Y morph.** One-pole glide'as taikomas morph žymekliui (`Engine::morphTargetX_/Y_`, `morphGlide_`), Out'ai skaičiuojami **instant**. Macro rankenėlė, A/B faderis, scenų krovimas, recall ir nata **nutraukia glide'ą** (`cancelMorphGlide()` = šuolis į taikinį + evaluate) ir laimi tą tick'ą; `FPD_Flush` irgi šoka į taikinį. Standby fast path dabar `!work && !morphGlide_`.
   2. **Sekcijų sutraukimas pašalintas** (Assignments „−“/„+“ nebėra) — layout ergonominis, viskas telpa baziniame 760×600.
@@ -29,6 +30,7 @@
 3. **SDK iš naujo netyrinėti** — faktai `SDK-RESEARCH*.md` + `FL-NATIVE-PLUGIN-MANUAL.md`.
 4. Leidimų neklausinėti — tik sprendimų neaiškumai (vartotojo nurodymas).
 5. Prieš bet kokį „veikia“ tvirtinimą: `build.bat` + `build\BimbierasTests.exe` (**288 patikros** turi būti žali).
+6. **Sesijos pabaigoje — privalomas GitHub atnaujinimas** (commit + push `origin/main`) kartu su šio failo atnaujinimu; tvarka žemiau „Sesijos pabaiga“.
 
 ## Kas tai per projektas
 
@@ -65,6 +67,17 @@ Build (iš projekto šaknies): `build.bat` (= vcvars64 + `chcp 65001` + `cmake -
 Testai: `build\BimbierasTests.exe` (arba `ctest --test-dir build`).
 **UI peržiūra be FL** (dev-only): `build\BimbierasPreview.exe` → `User/ui-check-760.png`, `ui-check-1140.png`, `ui-check-900x500.png` (offscreen render su stub host; `Tests/UiPreview.cpp`). Naujas PNG visada rašyk **nauju failo vardu** — sesijos media cache gali grąžinti pasenusį vaizdą perrašytam failui.
 Diegimas (**admin**): `install-admin.bat` (UAC) arba `cmake --build build --target install-fl` → `C:\Program Files\Image-Line\FL Studio 2026\Plugins\Fruity\Generators\Bimbieras\` (DLL + `Plugin.nfo`). Tada FL: Options → Manage plugins → Find plugins. **Po DLL pakeitimo FL reikia pašalinti ir iš naujo įkrauti instanciją (arba restartuoti FL).**
+Git: `git status --short`, `git add -A`, `git commit -m "..."`, `git push` (šaka `main` track'ina `origin/main`; kredencialai jau saugomi GCM, `gh` CLI nėra).
+
+## Sesijos pabaiga — privalomas GitHub atnaujinimas
+
+Vartotojo nurodymas (2026-12-09): kita sesija turi žinoti apie GitHub ir **atnaujinti jį sesijos pabaigoje, kartu su handoff**. Tvarka:
+
+1. `build.bat` + `build\BimbierasTests.exe` žali; jei keitei UI — `build\BimbierasPreview.exe` ir naujai pavadinto PNG peržiūra.
+2. Atnaujink `HANDOFF.md` (būsena, pakeitimai, kas laukia vartotojo, komandos/spąstai) ir, jei keitėsi scope/sprendimai, `GRILLING.md` (naujas ratas) bei `README.md`/`ARCHITECTURE.md` atitinkamas vietas.
+3. `git add -A` → peržiūrėk `git status --short` (jokio `build/`, `.qwen/`, `User/ui-check-*.png` — juos dengia `.gitignore`) → `git commit` → `git push`.
+4. Jei push atmestas (remote pasistūmėjo): `git fetch origin` + `git rebase origin/main`, konfliktus spręsk projekto naudai, tada push. **Nenaudok force push.**
+5. Patikrink `git status --short` tuščią ir `git log --oneline -2` prieš baigdamas sesiją.
 
 ## Kodo žemėlapis
 
@@ -78,4 +91,4 @@ Diegimas (**admin**): `install-admin.bat` (UAC) arba `cmake --build build --targ
 
 ## Bendravimas
 
-Vartotojas rašo lietuviškai — atsakyti lietuviškai (kodas/identifikatoriai angliškai). Sprendimų procesas: GRILLING frontier ratai; faktus renku pats, sprendimus priima vartotojas. **Nurodymas: „neklausinėk leidimų, klausk tik su sprendimais susijusių neaiškumų“** — taikyti ir toliau. GUI dizaino tolesnis šlifavimas — pagal vartotojo empirinius pastebėjimus FL'e.
+Vartotojas rašo lietuviškai — atsakyti lietuviškai (kodas/identifikatoriai angliškai). Sprendimų procesas: GRILLING frontier ratai; faktus renku pats, sprendimus priima vartotojas. **Nurodymas: „neklausinėk leidimų, klausk tik su sprendimais susijusių neaiškumų“** — taikyti ir toliau. **Nurodymas (2026-12-09): sesijos pabaigoje atnaujinti GitHub (`origin/main`) kartu su handoff** — tvarka „Sesijos pabaiga“. GUI dizaino tolesnis šlifavimas — pagal vartotojo empirinius pastebėjimus FL'e.
