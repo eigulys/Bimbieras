@@ -1,0 +1,125 @@
+// Dev-only offscreen UI preview: renders the editor to PNGs without FL Studio.
+// A stub TFruityPlugHost satisfies the SDK constructor; NewTick() is driven
+// manually so the seqlock mirror feeds the panels. Not part of the plugin.
+#include "Bridge/BimbierasPlugin.h"
+#include "UI/PluginEditor.h"
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+#include <cstdio>
+
+using namespace bimbieras;
+
+struct StubHost : TFruityPlugHost {
+    intptr_t _stdcall Dispatcher(TPluginTag, intptr_t ID, intptr_t, intptr_t) override
+    {
+        if (ID == FHD_GetPath) {
+            static char path[] = "C:\\BimbierasPreview";
+            return reinterpret_cast<intptr_t>(path);
+        }
+        return 0;
+    }
+    void _stdcall OnParamChanged(TPluginTag, int, int) override {}
+    void _stdcall OnHint(TPluginTag, char*) override {}
+    void _stdcall ComputeLRVol_Old(float&, float&, int, float) override {}
+    void _stdcall Voice_Release(intptr_t) override {}
+    void _stdcall Voice_Kill(intptr_t, BOOL) override {}
+    int _stdcall Voice_ProcessEvent(intptr_t, intptr_t, intptr_t, intptr_t) override { return 0; }
+    void _stdcall LockMix_Old() override {}
+    void _stdcall UnlockMix_Old() override {}
+    void _stdcall MIDIOut_Delayed(TPluginTag, intptr_t) override {}
+    void _stdcall MIDIOut(TPluginTag, intptr_t) override {}
+    void _stdcall AddWave_32FM_32FS_Ramp(void*, void*, int, float, float, float&, float&) override {}
+    void _stdcall AddWave_32FS_32FS_Ramp(void*, void*, int, float, float, float&, float&) override {}
+    bool _stdcall LoadSample(TSampleHandle&, char*, PWaveFormatExtensible, int) override { return false; }
+    void* _stdcall GetSampleData(TSampleHandle, int&) override { return nullptr; }
+    void _stdcall CloseSample(TSampleHandle) override {}
+    int _stdcall GetSongMixingTime() override { return 0; }
+    double _stdcall GetSongMixingTime_A() override { return 0.0; }
+    double _stdcall GetSongPlayingTime() override { return 0.0; }
+    void _stdcall OnControllerChanged(TPluginTag, intptr_t, intptr_t) override {}
+    void* _stdcall GetSendBuffer(intptr_t) override { return nullptr; }
+    void _stdcall PlugMsg_Delayed(TPluginTag, intptr_t) override {}
+    void _stdcall PlugMsg_Kill(TPluginTag, intptr_t) override {}
+    void _stdcall GetSampleInfo(TSampleHandle, PSampleInfo) override {}
+    void _stdcall DistWave_32FM(int, int, void*, int, float, float, float) override {}
+    void* _stdcall GetMixBuffer(int) override { return nullptr; }
+    void* _stdcall GetInsBuffer(TPluginTag, int) override { return nullptr; }
+    BOOL _stdcall PromptEdit(int, int, char*, char*, int&) override { return 0; }
+    void _stdcall SuspendOutput_Old() override {}
+    void _stdcall ResumeOutput_Old() override {}
+    void _stdcall GetSampleRegion(TSampleHandle, int, PSampleRegion) override {}
+    void _stdcall ComputeLRVol(float&, float&, float, float) override {}
+    void _stdcall LockPlugin(TPluginTag) override {}
+    void _stdcall UnlockPlugin(TPluginTag) override {}
+    void _stdcall LockMix_Shared_Old() override {}
+    void _stdcall UnlockMix_Shared_Old() override {}
+    void _stdcall GetInBuffer(TPluginTag, intptr_t, PIOBuffer) override {}
+    void _stdcall GetOutBuffer(TPluginTag, intptr_t, PIOBuffer) override {}
+    TOutVoiceHandle _stdcall TriggerOutputVoice(TVoiceParams*, intptr_t, intptr_t) override { return 0; }
+    void _stdcall OutputVoice_Release(TOutVoiceHandle) override {}
+    void _stdcall OutputVoice_Kill(TOutVoiceHandle) override {}
+    int _stdcall OutputVoice_ProcessEvent(TOutVoiceHandle, intptr_t, intptr_t, intptr_t) override { return 0; }
+    BOOL _stdcall PromptEdit_Ex(int, int, const char*, char*, int&, int&, int&, int, int) override { return 0; }
+    void _stdcall SuspendOutput(TPluginTag) override {}
+    void _stdcall ResumeOutput(TPluginTag) override {}
+};
+
+static void populate(BimbierasPlugin& plugin)
+{
+    // Fader first: applyFader overwrites macros (last-writer-wins), so the
+    // macro positions must be written after it to stay visible.
+    plugin.uiSetFader(0.759f);
+    plugin.NewTick();
+    plugin.uiSetMacro(0, 0.30f);
+    plugin.uiSetMacro(1, 0.65f);
+    plugin.uiSetMacro(2, 0.10f);
+    plugin.uiSetMacro(3, 0.85f);
+    for (int k = 0; k < 4; ++k) {
+        Command c;
+        c.type = CmdType::AddAssignment;
+        c.a = 0;
+        plugin.uiCommand(c);
+    }
+    Command n;
+    n.type = CmdType::SetOutCount;
+    n.a = 9;
+    plugin.uiCommand(n);
+    for (int i = 0; i < 8; ++i)
+        plugin.NewTick();
+}
+
+static void shot(PluginEditor& editor, int w, int h, const juce::File& file)
+{
+    editor.setSize(w, h);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(150);
+    const auto img = editor.createComponentSnapshot(editor.getLocalBounds(), false);
+    juce::FileOutputStream out(file);
+    if (out.openedOk()) {
+        juce::PNGImageFormat png;
+        png.writeImageToStream(img, out);
+        std::printf("wrote %s (%dx%d)\n", file.getFullPathName().toRawUTF8(),
+                    img.getWidth(), img.getHeight());
+    } else {
+        std::printf("FAILED to open %s\n", file.getFullPathName().toRawUTF8());
+    }
+}
+
+int main()
+{
+    juce::initialiseJuce_GUI();
+    {
+        StubHost host;
+        BimbierasPlugin plugin(1, &host);
+        populate(plugin);
+        PluginEditor editor(plugin);
+        // exe lives in <root>/build -> project root is its grandparent.
+        const juce::File root = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
+                                    .getParentDirectory().getParentDirectory();
+        shot(editor, 760, 600, root.getChildFile("User/ui-check-760.png"));
+        shot(editor, 1140, 900, root.getChildFile("User/ui-check-1140.png"));
+        shot(editor, 900, 500, root.getChildFile("User/ui-check-900x500.png"));
+    }
+    juce::shutdownJuce_GUI();
+    return 0;
+}

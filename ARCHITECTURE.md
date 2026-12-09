@@ -1,0 +1,249 @@
+# „Bimbieras“ — architektūra
+
+**Statusas (2026-12-09):** MVP + 2a–2d + UX pataisymai implementuoti (**288 unit patikros, 0 klaidų**); pagrindinės funkcijos vartotojo patvirtintos veikiančiomis FL 2026. 2026-12-09 UI/semantikos pataisymai (žr. §7.2) laukia empirinio patikrinimo. Remiasi `GRILLING.md` 1–8 ratų sprendimais ir SDK tyrimais.
+
+**Produkto santrauka:** native FL Studio tylus controller generatorius (channel rack instrumentas / Patcher), C++17 x64, FL SDK (`TCPPFruityPlug`) + JUCE 7 tik GUI. 10 macro rankenėlių → priskyrimai (laužtinė perdavimo kreivė) → **60 internal controller assignment point (A1–A60, nuoseklus aktyvavimas)** → FL pusės link'ai į bet kuriuos taikinius. **Snapshotai (25)** = macro vektorių nuotraukos; morph varikliai (A/B scenos + faderis, natų triggeris su velocity→time, morph paviršius **dviem vaizdavimo režimais: laisvas X/Y arba 5×5 matrica**). Standby ~0% CPU (dirty-check). GPL v3.
+
+---
+
+## 1. Aplankų struktūra
+
+```
+Žirnis/
+├── PROJECT.md, GRILLING.md, ARCHITECTURE.md
+├── SDK-RESEARCH.md, SDK-RESEARCH-GENERATOR.md
+├── CMakeLists.txt
+├── README.md                        # diegimo + naudojimo instrukcija (LT), MIDI maršrutas
+├── LICENSE                          # GPL v3
+├── SDK/                             # FL SDK headeriai + .cpp, kopijuoti iš Barsay template
+│   ├── fp_plugclass.h/.cpp          # (kaip ModulatorX; atribucija README)
+│   ├── fp_cplug.h/.cpp
+│   ├── fp_def.h
+│   ├── fp_extra.h/.cpp
+│   ├── fp_pathmanager.h/.cpp
+│   ├── generictransport.h
+│   └── SDK_documentation/           # HTML docs (nuorodai, ne build'e)
+├── Source/
+│   ├── Bridge/                      # FL SDK tiltas (vienintelis sluoksnis, kalbantis su hostu)
+│   │   ├── BimbierasPlugin.h/.cpp   # TCPPFruityPlug posūkis
+│   │   ├── PluginParams.h           # parametrų indeksai / tipai / pavadinimai
+│   │   └── VoiceNotes.h/.cpp        # Pitch→MIDI note, velocity helperiai
+│   ├── Engine/                      # matematinis variklis: grynas C++17, be JUCE/FL,
+│   │   │                            # be dinaminės atminties ir lock'ų audio gijoje
+│   │   ├── Capacity.h               # compile-time: 10 macro, 12 assign/macro, 32 snap, 60 Out, 16 curve taškų
+│   │   ├── Curve.h/.cpp             # MVP: presetai; 2d: laužtinė ≤16 taškų + grid
+│   │   ├── Mapping.h/.cpp           # macro→Out: min/max + kreivė, suma + clamp [0,1]
+│   │   ├── Snapshots.h/.cpp         # 32×10 float; capture/recall; niekada „tušti“
+│   │   ├── Morph.h/.cpp             # MVP: A/B lerp; 2a: scenos; 2b: natų morph; 2c: paviršius
+│   │   └── Engine.h/.cpp            # būsenos agregatas, tick(), X/Y cursor glide, lock-free UI↔audio mainai
+│   ├── State/
+│   │   └── Persistence.h/.cpp       # ValueTree schema v3 + versija + bloko ilgis (GUI thread)
+│   └── UI/                          # JUCE sluoksnis (anglų kalba)
+│       ├── Theme.h                  # plokščia tamsi tema: knob lankas+rodyklė, slider/button/combo
+│       ├── PluginEditor.h/.cpp      # root Component, content_ proporcingas scale, layout, 30 fps timer
+│       ├── MacroPanel.h/.cpp        # rankenėlės + „+“ / trynimas, celės highlight
+│       ├── AssignmentPanel.h/.cpp   # A# + kreivės miniatiūra + „...“ / „x“ (be min/max, be collapse)
+│       ├── SnapshotPanel.h/.cpp     # Free/Matrix morph paviršius, Save to.../Update/Delete/„+“
+│       ├── MorphPanel.h/.cpp        # Load A/B armed + faderis (be skaitinio langelio)
+│       ├── OutPanel.h/.cpp          # viršutinė juosta: „Assignment points“ spinbox A1..N
+│       ├── NotesPanel.h/.cpp        # natų triggeris, velocity→time
+│       ├── CurveEditor.h/.cpp       # laužtinės redaktorius (PluginEditor overlay per visą langą)
+│       └── MenuSlider.h             # MenuSlider/MenuButton RMB → FL param meniu
+├── Tests/
+│   ├── EngineTests.cpp              # mapping, curves, morph, smoothing glide, serializacija (288)
+│   └── UiPreview.cpp                # dev-only offscreen UI renderis į PNG (stub host, be FL)
+└── cmake/
+    └── Deploy.cmake                 # DLL + Plugin.nfo → FL Generators folder
+```
+
+## 2. CMake planas
+
+- `cmake_minimum_required(VERSION 3.22)`, `project(Bimbieras VERSION 0.1.0 LANGUAGES CXX)`, `CMAKE_CXX_STANDARD 17` (Barsay template nenustato — pridedam patys).
+- **Tik VS2022 (v143), x64, tik Release FL testavimui** (Debug CRT FL nekrauna). Be MFC (ModulatorX įrodo, kad SDK kompiliuojasi be jo).
+- JUCE **7.0.12** per `FetchContent` (GIT_SHALLOW), moduliai: `juce::juce_gui_basics`, `juce::juce_data_structures`. `juce_dsp` nereikia (one-pole parašysim patys). Jokio `juce_add_plugin` wrapperio.
+- SDK `.cpp` kompiliuojami **tiesiai į DLL** (ModulatorX modelis, ne Barsay static lib).
+- `add_library(Bimbieras SHARED ...)`; `PREFIX ""`, `OUTPUT_NAME "Bimbieras_x64"`, `SUFFIX ".dll"`.
+- Compile definitions: `JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1`, `JUCE_STANDALONE_APPLICATION=0`, `JUCE_WEB_BROWSER=0`, `JUCE_USE_CURL=0`, `WIN32_LEAN_AND_MEAN`, `NOMINMAX`.
+- Eksportas: `extern "C" __declspec(dllexport) TFruityPlug* _stdcall CreatePlugInstance(TFruityPlugHost*, int)` (ModulatorX modelis; `.def` nereikia).
+- Deploy: `FL_PLUGIN_DIR` cache path, numatytasis `C:/Program Files/Image-Line/FL Studio 2025/Plugins/Fruity/Generators/Bimbieras`; `RUNTIME_OUTPUT_DIRECTORY_RELEASE` → ten; post-build `Plugin.nfo` (`ps_vendorname=Bimbieras`). **Generators**, ne Effects (instrumentinis režimas).
+- `Tests` target: console exe, `Engine/` + `State/` + `juce_data_structures` (be FL, be GUI).
+
+## 3. C++ klasių architektūra — 3 sluoksniai
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│ UI (JUCE)          PluginEditor, MacroPanel, SnapshotPanel… │
+│                    anglų UI, 30 fps timer, fiksuotas dydis  │
+└───────────────▲──────────────────────────┬──────────────────┘
+                │ atomics (Out/macro mirror)│ lock-free pending
+                │                          │ state/param exchange
+┌───────────────┴──────────────────────────▼──────────────────┐
+│ Bridge (FL SDK)    BimbierasPlugin : TCPPFruityPlug         │
+│   ProcessParam / NewTick / TriggerVoice / Gen_Render /      │
+│   GetName / Dispatcher / SaveRestoreState / editor HWND     │
+└───────────────▲──────────────────────────┬──────────────────┘
+                │ tick() rezultatai        │ tick(dt), note events,
+                │                          │ param writes, edits
+┌───────────────┴──────────────────────────▼──────────────────┐
+│ Engine (grynas C++17)  Mapping + Snapshots + Morph +        │
+│   Smoothing + Curve; fiksuoti masyvai; jokių heap/lock      │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### 3.1 Bridge — `BimbierasPlugin : TCPPFruityPlug`
+
+- **Info** (statinis, bendras instancams):
+  ```cpp
+  TFruityPlugInfo PlugInfo = {
+      CurrentSDKVersion,
+      "Bimbieras",                  // LongName
+      "Bimbieras",                  // ShortName
+      FPF_Type_FullGen | FPF_WantNewTick | FPF_CantSmartDisable | FPF_NoProcess,
+      15,                           // NumParams (žr. 4 skyrių)
+      0,                            // DefPoly = infinite (FL valdo voice'us)
+      60,                           // NumOutCtrls — fiksuotas apkrovos metu (R4-Q1, R6)
+      0,                            // NumOutVoices (ne VFX)
+      {0}
+  };
+  ```
+- **`Gen_Render`**: visada `Length = 0` (privalomas override — bazinis `TCPPFruityPlug::Gen_Render` tuščias ir `Length` nekeičia). Jei FL gerbia `FPF_NoProcess` — nekviečiamas; jei ne — tylus fallback (Osc3_VC precedentas).
+- **`NewTick()`** (mixing thread, prieš mixed tick): `engine.tick(dt)`; pasikeitusiems Out → `PlugHost->OnControllerChanged(HostTag, i, value * FromMIDI_Max)` (30-bit). Dirty-check: nieko nepasikeitus ir smoothing konvergavus → early return (~0% CPU).
+- **`TriggerVoice(VoiceParams, SetTag)`** (GM thread, 2b etapui): note = `60 + lround(InitLevels.Pitch / 100)` (C5 = MIDI 60; empirinis testas FL 2025); velocity = `Voice_ProcessEvent(SetTag, FPV_GetVelocity, …)` × 127; į lock-free note eilę. Voice slotai — **fiksuotas masyvas** (be `new`!), `Voice_Release`/`Voice_Kill` atlaisvina. `VoiceInfo_FromPattern` — pattern vs live.
+- **`ProcessParam`**: `REC_InternalCtrl` filtras (feedback apsauga); `REC_FromMIDI` → 30-bit skalė; `PI_Float` → bit-cast; rašo į engine per atomics.
+- **`GetName`**: `FPN_Param` — parametrų vardai (neaktyvūs etapai → tuščias vardas, empirinis testas); `FPN_OutCtrl` — „Out N“ aktyviems, tuščias paslėptiems (R4-Q1).
+- **`Dispatcher`**: `FPD_ShowEditor` → lazy `initialiseJuce_GUI()` (GUI thread, refcount) + `editor->addToDesktop(0, parentHWND)`; `FPD_GetParamInfo` → `PI_Float`; `FPD_SetSamplesPerTick` → engine laiko bazė; `FPD_PluginLoaded`.
+- **Host notify**: GUI/vidiniai automatizuojamų parametrų pakeitimai → `OnParamChanged(HostTag, idx, bitcast)`; neautomatizuojami → `FHD_SetDirty`; Out aktyvavimas → `FHD_NamesChanged`; Out trynimas → `FHD_KillIntCtrl` (įspėjimas UI).
+- **`SaveRestoreState(IStream, BOOL)`** (GUI thread): per `State::Persistence` (5 skyrius).
+- **`Idle_Public`**: tuščias (JUCE pats pump'ina žinutes, ModulatorX patirtis).
+
+### 3.2 Engine — matematinis variklis
+
+- **Būsena** (POD, fiksuoti masyvai, `Capacity.h` konstantos):
+  - `macroValues[10]`, `macroCount` (MVP 4);
+  - `assignments[10][12]` = `{ outIndex, min, max, curveId }` (+2d: `points[16]`), `assignmentCount[10]`;
+  - `snapshots[32]` = `{ values[10] }` (+2c: `x, y`), `snapshotCount` (MVP 4);
+  - `outActive` (uint64 kaukė, 60 slotų; MVP 4 = A1/B1/C1/D1);
+  - morph: `{ aSlot, bSlot, fader }` (+2a scenos, +2b natų morph būsena, +2c paviršiaus žymeklis);
+  - settings: `{ smoothingMs (10), baseNote (60), velocityMode (off), morphTimeMs (100), minTimeMs (10), maxTimeMs (1000) }`.
+- **`tick(dt)`** eiga: (1) pending struktūrinių/nustatymų pakeitimų perėmimas (atomic exchange, release/acquire); (2) note įvykių / parametrų rašymų perėmimas; (3) morph progresas (`dt` iš samples-per-tick; **vidinis akumuliuotas laikas, ne song position** — atsparus pattern loop reset'ui, ModulatorX pitfall); (4) **X/Y žymeklio glide'as** (one-pole `smoothingMs`, tik morph paviršiui; kiti macro rašytojai jį nutraukia šuoliu į taikinį); (5) Out skaičiavimas **instant**: `out = clamp(Σ min + curve(macro) * (max - min))`; (6) dirty flag'ai (ε konvergencija).
+- **Last-writer-wins** macro reikšmėms (Q7): rankinis sukimas, automatizacija, snapshot recall, morph — visi rašo į tą patį `macroValues`; paskutinis laimi. Out indėliai **sumuojami** (R2-Q1).
+- **UI↔audio**: UI→engine — lock-free pending exchange (ModulatorX `PendingShapeData` modelis, `alignas(64)` + `atomic<bool>`); engine→UI — `atomic<float>` mirror'ai, UI skaito 30 fps. Jokių mutex audio gijoje.
+- **Be JUCE/FL include'ų** — unit testuojamas atskirai.
+
+### 3.3 UI — JUCE
+
+- **Proporcingai keičiamas dydis** (bazė 760×600, min 700×553, max 2000×1579, fiksuotas kraštinių santykis): visas UI gyvena `content_` komponente, išdėstytame baziniame dydyje; `resized()` taiko vienodą `AffineTransform::scale(s)` (+ centravimo transliacija), todėl panelės, šriftai ir rankenėlės scale'inasi kartu, neišsitempdamos. Kitokio santykio host langas → turinys centruojamas su paraštėmis (letterbox). `FPD_WindowMinMax` (RECT min/max + POINT žingsnis 1) + `ResizableCornerComponent` kampinis gripperis; plugin-driven resize → `FHD_EditorResized`; host-driven resize → atsarginis `GetClientRect` sinchronizavimas 30 fps timer'yje.
+- **Sekcijos:** viršutinė juosta (pavadinimas + **Assignment points** spinbox + Smoothing), Macro (rankenėlės), Assignments (kairė, siaura ~210 px), Morph (dešė: A/B scenos + snapshotai + notos). **Sutraukimo nebėra** — viskas telpa baziniame dydyje.
+- **RMB kontekstinis meniu** ant automatizuojamų valdiklių → `FHD_ShowStandardParamMenu` (Link to controller / Create automation / Edit events): macro rankenėlės, AB faderis, Load A/B mygtukai, Morph X/Y (per paviršiaus RMB meniu). Taip parametrai pasiekiami tiesiogiai iš channel rack, ne tik per Patcher.
+- Macro rankenėlės: **lankas + rodyklė** (`Theme::drawRotarySlider`, be thumb burbulo), pavadinimas centruotas po rankenėle, „x“ celės kampe, pasirinkto macro celė paryškinta. Point valdymas — **skaičiaus langelis su up/down rodyklėmis + rankinis įvedimas** (`Slider::IncDecButtons`, editable) viršutinėje juostoje, nuoseklus A1..N.
+- Priskyrimų eilutė: **A# selector / kreivės miniatiūra / „...“ / „x“**. **Min/Max slideriai pašalinti** — diapazoną formuoja kreivė; legacy failų min/max vis dar taikomi engine'e ir įpiešiami miniatiūroje. **Kreivės presetų dropdown pašalintas** — forma redaguojama tik „...“ laužtinėje (vienas laisvai redaguojamas tiesinis pagrindas; seni presetai išlieka engine'e suderinamumui). Redaktorius atsidaro **per visą langą** (`PluginEditor` overlay).
+- **Plokščia tamsi tema** (`Source/UI/Theme.h`, `LookAndFeel_V4` posūkis): knobs lankas+rodyklė, linear slideriai plona track + stačiakampis thumb, mygtukai plokšti rounded rect, ComboBox/tickbox plokšti.
+- Snapshot semantika: **„+“** = naujas iš esamų macro; **„Save to...“** = pasirinkti snapshotą ir įrašyti esamas padėtis; **„Update“** = perrašyti pasirinktą; **paspaudimas ant snapshot** = pasirinkti + sklandus morph į jį (per `MorphTime`, smoothstep) arba įkrauti į armed A/B sceną. Atskiro „Load“ mygtuko nebėra.
+- Morph paviršius: **Free / Matrix** perjungimas; Matrix = fiksuota 5×5 gardelė (S1 viršuje kairėje … S25 apačioje dešinėje), laisvi x/y išlieka būsenoje; perjungus vaizdą macro perskaičiuojami tame pačiame X/Y taške.
+- A/B scenos: **„Load A“ / „Load B“ armed mygtukai** vietoj dropdown; paspaudus → armed, tada snapshot paspaudimas arba MIDI nata įkrauna į sceną ir mygtukas pats deaktyvuojasi; antras paspaudimas = atšaukti.
+- Anglų kalba (Q18); UI eilutės ASCII (em-dash/rodyklės pakeistos, kad nebūtų mojibake) + `/utf-8` MSVC vėliavėlė.
+
+## 4. Parametrai (automatizuojami, stabilūs indeksai)
+
+| Index | Vardas | Tipas | Statusas |
+|---|---|---|---|
+| 0..9 | Macro 1..10 | float [0,1], `PI_Float` | aktyvūs pagal „+“ (MVP 1–4) |
+| 10 | Morph X | float [0,1] | aktyvus (2c morph paviršiaus žymeklis) |
+| 11 | Morph Y | float [0,1] | aktyvus (2c) |
+| 12 | AB Fader | float [0,1] | aktyvus |
+| 13 | Scene A Load | float, reikšmė 1..25 = lizdas+1 | aktyvus (2a) |
+| 14 | Scene B Load | float, reikšmė 1..25 = lizdas+1 | aktyvus (2a) |
+
+`NumParams = 15` (indeksai stabilūs per etapus). `Scene A/B Load` — apvalinama iki artimiausio sveiko; neegzistuojantis lizdas ignoruojamas; keitimas pagal R2-Q6 taisyklę (neaktyvi scena = svoris 0). Point vardai: **`A1..A60`** (nuoseklus numeris, slotas i → „A i+1“; tie patys vardai FL `FPN_OutCtrl` pusėje); paslėpti slotai — tuščiais vardais. Aktyvavimas nuoseklus per `SetOutCount` (A1..N), default mapping Macro i → A i+1.
+
+## 5. Serializacijos schema (v3, įgyvendinta)
+
+`SaveRestoreState` → `ValueTree` → `MemoryOutputStream` → `IStream` (ModulatorX modelis + SDK docs patarimas dėl bloko ilgio):
+
+```
+[int32 blockSize][ValueTree bytes]
+Root "Bimbieras":
+  properties: version=3
+  children:
+    "Macros"      { activeMask, values[10] }
+    "Assignments" { per-macro: count, per-assign: out, min, max, curve, pc, pts[2*pc] }
+    "Snapshots"   { activeMask, per-snapshot: values[10], x, y }
+    "Outs"        { activeMask (int64 — 60 slotų) }
+    "Morph"       { aSlot, bSlot, fader, morphX, morphY }
+    "Settings"    { smoothingMs, baseNote, velocityMode, morphTimeMs, minTimeMs, maxTimeMs,
+                    gridDivisions, gridSnap, morphView }
+```
+
+- Versijos antraštė + bloko ilgis: nežinomos versijos bloką galima praleisti (forward compat).
+- **v1/v2 kraunasi**: trūkstami laukai → default'ai (`morphView` = 0/free; grid 12/ON; snapshot pozicijos — default ratu).
+- **v3 migracija:** snapshot kaukė apkerpama iki 25 bitų (seni 26–32 prarandami); v1/v2 Out grupių kaukė normalizuojama į nuoseklų prefiksą 1..N pagal aktyvių kiekį (slotų indeksai pasislenka — seni FL link'ai ir taip nutrūksta, nes Out vardai pasikeitė iš A1–J6 į Out 1–60). Priskyrimai į neaktyvius Out atmetami. v3 kaukės laikomos patikimomis (nenormalizuojamos).
+- `armedScene` — transient (UI būsena), nserializuojama (load → -1).
+- Konversijos POD↔ValueTree tik `State/` sluoksnyje (GUI thread); engine lieka be JUCE.
+
+## 6. MVP apimtis ir checklist
+
+**MVP (užfiksuota):** 4 macro (iki 10), 4 snapshotai (iki 32), 4 Out (32 registruoti, „+“ atidengia), priskyrimai iki 12/macro su Out/Min/Max/presetu, A/B faderis su dropdown, one-pole smoothing 10 ms (0=off), „+“/trynimas visur, .flp/.fst būsena, anglų UI. **Nėra MVP:** kreivių taškų redaktorius, morph paviršius, scenų live semantika, natų triggeris, velocity morph.
+
+**Unit testai (Tests target):** mapping suma+clamp, min>max invertavimas, presetai, snapshot capture/recall, A/B lerp, smoothing konvergencija + dirty flag, serializacijos roundtrip + versijos apsauga, „+“ talpos ribos, trynimo jungčių valymas.
+
+**FL checklist (empiriniai testai, FL 2025 x64 Release):**
+1. Deploy + Plugin Manager scan → kraunasi kaip **instrumentas** Channel Rack'e; jokio audio.
+2. `FPF_NoProcess` × generatorius: ar `Gen_Render` kviečiamas; `Length=0` fallback; nėra garbage audio.
+3. 4 rankenėlės → Out 1–4 per *Link to controller → Internal controller*; taikiniai juda; automation record; nėra feedback.
+4. Out „+“ dinaminis atidengimas (tuščias→pavadintas vardas link'inimo metu); fallback — visi 32 matomi.
+5. Patcher: raudoni Controllers node'ai → kitų pluginų parametrai.
+6. A/B morph + smoothing; **standby ~0% CPU**; smart-disable testas su `FPF_CantSmartDisable`.
+7. .flp save/reload; .fst preset.
+8. HiDPI / lango skalavimas.
+9. (2b išankstiniai) `TriggerVoice` Pitch→note mapping (C5=60 per kelias oktavas), velocity, pattern vs live; Patcher Events routing; slide notes bonus.
+
+## 7. 2 etapas (R3-Q4 tvarka) — ĮGYVENDINTA 2026-12-08
+
+- **2a — A/B scenos ✓:** `Scene A/B Load` parametrai (13/14), scenos = nuorodos į lizdus, neaktyvi = svoris 0, krovimas į aktyvią = instant šuolis; faderis = scenų crossfaderis.
+- **2b — natų triggeris + velocity morph ✓:** `TriggerVoice` kelias, baseNote, velocity toggle (10 ms @127 … 1000 ms @1), `MorphTime` (100 ms, 1–2000), smoothstep, retrigger nuo dabartinių reikšmių, last-note-wins chord'ams; nata į neegzistuojantį lizdą — ignoruojama; „Last:“ indikatorius Pitch→note mapping empiriniam testui. MIDI maršruto instrukcija (README).
+- **2c — morph paviršius ✓:** Delaunay (Bowyer-Watson, ≤32 taškai, fiksuoti masyvai, perskaičiuojama tik redaguojant) + baricentrinės; už hull → artimiausias kraštinės taškas; 1 snap → pastovi, 2 → projekcija į atkarpą; snapshotų drag pozicijos (būsena), žymeklis = `Morph X/Y`.
+- **2d — kreivių redaktorius + grid ✓:** laužtinė ≤16 taškų (galai (0,0)/(1,1) fiksuoti), tiesinė interpoliacija, presetai generuoja taškus, snap-to-grid abi ašys (numatytasis 12 dalijimų, toggle); serializacija v2.
+- **Liko empiriniai FL testai** (`GRILLING.md` 6 ratas) + slide notes bonus testas (R5-Q3, be pažado).
+
+## 7.1 UX pataisymai (2026-12-08, vėlyva sesija) — ĮGYVENDINTA
+
+Vartotojas patvirtino, kad pagrindinės funkcijos veikia; pateiktas pataisymų sąrašas (GRILLING 7 ratas):
+1. **RMB kontekstinis meniu** parametrams (channel rack automatizacijai) — `FHD_ShowStandardParamMenu` ant macro/fader/scene/morphXY.
+2. **Laisvas lango dydis** — `FPD_WindowMinMax` + kampinis gripperis + `FHD_EditorResized`.
+3. **Out skaičiaus spinbox** (up/down + rankinis įvedimas), nuoseklus Out 1..N; grupinis aktyvumas pašalintas; Out pervadinti į **Out 1–60** (vartotojo pasirinkimas), default Macro i → Out i+1.
+4. **Didesnės macro rankenėlės.**
+5. **Mojibake pataisyta** — ASCII UI eilutės + `/utf-8`.
+6. **Kreivės presetų dropdown pašalintas** iš priskyrimų ir „...“ redaktoriaus; viena laisvai redaguojama kreivė.
+7. **Snapshotai 25** (buvo 32), **Free/Matrix** vaizdavimo režimai (5×5); **paspaudimas = sklandus recall** (per MorphTime); **„Save to...“ / „Update“ / „+“** naujas srautas; „Load“ pašalintas.
+8. **Sutraukiama Assignments sekcija** → Morph išsiplėčia.
+9. **„Load A“ / „Load B“ armed mygtukai** vietoj A/B dropdown; snapshot paspaudimas arba nata įkrauna į armed sceną, mygtukas pats deaktyvuojasi.
+
+Serializacija v3. Unit testai: **260 patikrų, 0 klaidų**. Nauji engine keliai: `SetOutCount`, `SetArmScene`, `RecallSnapshot` (timed morph), `Settings.morphView`, `State.armedScene`.
+
+## 7.2 UI/semantikos pataisymai (2026-12-09) — ĮGYVENDINTA
+
+Vartotojo sąrašas + screenshot `User/pataisyk1.png` (GRILLING 8 ratas):
+1. **Smoothing tik X/Y morph** — one-pole glide'as taikomas morph žymekliui (`morphTargetX_/Y_`, `morphGlide_`), Out'ai skaičiuojami instant. Macro rankenėlė, A/B faderis, scenų krovimas ir recall **nutraukia glide'ą** (`cancelMorphGlide`: šuolis į taikinį + evaluate) ir laimi tą tick'ą. `FPD_Flush` irgi šoka į taikinį.
+2. **Sutraukimas pašalintas** — Assignments/Morph sekcijos nebesutraukiamos; layout ergonominis baziniame dydyje.
+3. **Proporcingas resize** — `content_` + vienodas `AffineTransform` scale; fiksuotas aspect constrainer'yje; letterbox kitokiam host santykiui.
+4. **Min/Max slideriai pašalinti** iš Assignments; eilutė = A# + kreivės miniatiūra + „...“ + „x“. Legacy min/max lieka engine'e (serializacija nesikeičia, v3) ir taikomi toliau; `SetAssignment` iš UI jų nekeičia.
+5. **Out → assignment points A1–A60** visur (UI combo, viršutinė juosta, FL `FPN_OutCtrl` vardai). „Outs“ eilutė pašalinta; spinbox viršutinėje juostoje su pavadinimu „Assignment points“.
+6. **AB faderio skaitinis langelis pašalintas**; **Load A/B sulygiuoti** su faderio kraštais (8 .. W-8).
+7. **Assignments stulpelis susiaurintas** (210 px bazėje), Morph/snapshot X/Y laukas padidintas (~510×202 bazėje).
+8. **Knob/tema perdirbti** — `Theme.h`: lankas + rodyklė be burbulo, centruoti pavadinimai, „x“ kampe, plokšti mygtukai/slideriai; pasirinkto macro celės paryškinimas.
+9. **CurveEditor per visą langą** — perkeltas iš AssignmentPanel į PluginEditor overlay (siaurame stulpelyje netilptų).
+
+Unit testai: **288 patikros, 0 klaidų** (`testSmoothingAndStandby`, `testSmoothing3s` perrašyti ant X/Y glide'o; naujas `testRealtimeMacroFaderRecall`). Serializacija **nepakeista** (v3).
+
+## 8. Rizikos ir atviri empiriniai klausimai
+
+- **Oficialiai nebepalaikomas SDK** — priimta (Q1, GPL/nekomercinis); FL 2025 vis dar krauna native DLL.
+- **Ankstyvas adopteris:** viešo community controller-generatoriaus precedento nerasta — empiriniai testai (6 skyrius) yra MVP vartai.
+- `FPF_NoProcess` generatoriams nepatvirtintas → `Gen_Render Length=0` visada; jei testuose problemų — nuimam `FPF_NoProcess`.
+- Smart-disable × tylus kanalas → `FPF_CantSmartDisable`; tikslus `NewTick` sustojimas idle kanale — testas.
+- FL 2025 voice pitch pokytis → Pitch→note mapping tikrinti empiriškai.
+- `NumOutCtrls=60` fiksuotas visam laikui (augti nebus įmanoma) — priimta R4-Q1 + R6. Ar FL 2026 priima 60 ir dinaminį atidengimą — empirinis testas.
+- Patcher instrument slot auto note-routing — testas (2b).
+- Slide notes bonus (`FinalLevels.Pitch`) — tik empirinis testas 2b, be pažado.
+- **Nauji UX empiriniai klausimai (7.1):** ar FL 2026 gerbia `FPD_WindowMinMax` (border drag) ir `FHD_EditorResized` (gripperis); ar `FHD_ShowStandardParamMenu` rodo standartinį meniu channel rack instancijai; ar `/utf-8` + ASCII pašalina mojibake. Jei `FPD_WindowMinMax` neveiks — kampinis gripperis yra atsarginis plugin-driven kelias.
+- **Nauji empiriniai klausimai (7.2):** ar JUCE `AffineTransform` scale korektiškai veikia FL native HWND'e (pelės hit-test, ComboBox/PopupMenu padėtys, repaint); ar letterbox paraštės priimtinos kitokio santykio FL langui; ar A1–A60 vardai matosi *Link to controller* sąraše (esami „Out N“ link'ai nutrūksta); ar smoothing glide'as jaučiasi tik ant X/Y, o macro/fader instant.

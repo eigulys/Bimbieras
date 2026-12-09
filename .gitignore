@@ -1,0 +1,14 @@
+build/
+dist/
+.vs/
+*.user
+*.aps
+CMakeSettings.json
+
+# Local session / tooling artifacts
+.qwen/
+
+# Regenerable offscreen UI previews (BimbierasPreview); annotated decision
+# screenshots (User/pataisyk*.png) stay tracked.
+User/ui-check-*.png
+User/preview-*.png

@@ -1,0 +1,588 @@
+# „Žirnis“ — Grilling klausimai, 1 ratas
+
+Pagal `PROJECT.md`. Čia tik **frontier** klausimai — sprendimai, kuriuos galima priimti dabar, nes jų prielaidos jau aiškios. Klausimai, priklausantys nuo tavo atsakymų, bus 2 rate.
+
+**Kaip atsakyti:** prie kiekvieno klausimo įrašyk `Taip` (priimi ➡️ rekomendaciją) arba savo sprendimą / patikslinimą. Užpildyk `Atsakymas:` eilutes. Kai atsakysi, perskaičiuosiu frontier ir pateiksiu 2 ratą. Nieko neimplementuosiu, kol nepatvirtinsi bendro supratimo (`PROJECT.md` §5).
+
+---
+
+❓ **Q1** - **Platinimas ir JUCE licencija**: `PROJECT.md` §2 numato JUCE hibridą (`juce_gui_basics`, `juce_data_structures`) kaip `ModulatorX`. JUCE yra dual-licencija: GPL v3 arba komercinė. Jei įskiepis bus platinamas uždaru kodu komerciškai, GPL netiks — reikės JUCE licencijos arba gryno Win32 UI (tai keistų architektūrą). Ar patvirtini, kad įskiepis bus asmeniniam / nekomerciniam naudojimui arba platinamas atvirai (GPL)?
+
+➡️ Taip — nekomercinis / atviro kodo kelias; JUCE GPL pakanka, architektūra lieka kaip §2.
+
+**Atsakymas:**
+Taip
+---
+
+❓ **Q2** - **Įskiepio pavadinimas ir DLL vardas**: Aplankas „Žirnis“, bet §4 reikalauja `_x64.dll` konvencijos ir diegimo į `Plugins/Fruity/Effects/<PluginName>/`. Ne ASCII simboliai DLL varduose ir keliuose — rizika. Koks bus FL rodomas pavadinimas ir techninis vardas?
+
+➡️ FL rodomas pavadinimas „Žirnis“; techninis vardas `Zirnis`: `Zirnis_x64.dll`, diegimo aplankas `Zirnis`.
+
+**Atsakymas:**
+Bimbieras
+---
+
+❓ **Q3** - **Fiksuoti dydžiai ir etapavimas**: §3.1 sako N = 16 arba 32, §3.2 — „bent 8“ macro, §3.3 — iki 16 snapshotų. §5.2 reikalauja matematinio variklio be dinaminės atminties alokacijų audio gijoje, todėl dydžiai turi būti fiksuoti compile-time. Ar fiksuojam: **8 macro, 16 snapshotų, 32 išėjimai**, o MVP (§5.3) realizuoja tik 4 macro, 2 snapshotus, 1 morph slankiklį ir 4 išėjimus; pilnas rinkinys — 2 etape?
+
+➡️ Taip — 8 / 16 / 32 kaip compile-time konstantos; MVP = 4 / 2 / 1 / 4, likę funkcionalumai 2 etape.
+
+**Atsakymas:**
+10 makro rankenėlių, kiekvienai macro galima pridėti iki 12 parametrų su individualiais min/max ir perdavimo kreve. iki 32 snapšotų. nesu tikras ką reiškia "išėjimai" čia reikia patikslinimo. Macro, parameter assignmen ir snapšots turėtų veikti "+" logika, tai yra pradedame su keletu ir prireikus pridedame daugiau.
+---
+
+❓ **Q4** - **Snapshotų turinys**: §3.3 sako snapshotai saugo „Macro rankenėlių pozicijas **ir/arba** tiesiogines išėjimų reikšmes“ — dviprasmiška. Jei snapshotas saugo ir tiesiogines išėjimų reikšmes, reikia pirmumo taisyklių prieš mapping matricą (kas laimi, kai macro ir snapshotas nesutampa). Ar snapshotas = **tik macro reikšmių vektorius**, o išėjimai visada skaičiuojami per mapping matricą?
+
+➡️ Taip — snapshotas = 8 macro float'ų; išėjimas = mapping(matrica, macro). Vienas tiesos šaltinis, jokių konfliktų; „tiesioginės išėjimų reikšmės“ atmetamos.
+
+**Atsakymas:**
+Taip — snapshotas = macro float'ų; išėjimas = mapping(matrica, macro). Vienas tiesos šaltinis, jokių konfliktų; „tiesioginės išėjimų reikšmės“ atmetamos.
+---
+
+❓ **Q5** - **Keli macro → vienas išėjimas**: §3.2 leidžia vieną macro susieti su keliais išėjimais, bet nepasako, ar **keli macro** gali valdyti tą patį išėjimą ir kaip reikšmės jungiamos. Ar leidžiam kelis macro vienam išėjimui, o reikšmes sumuojam?
+
+➡️ Taip — keli macro → vienas išėjimas; kiekvienas ryšys pritaiko savo Min/Max/invert/tension, tada indėliai sumuojami ir apribojami [0, 1].
+
+**Atsakymas:**
+Išėjimų samprata man vis dar nesuprantama, reikia patikslinimo. Kiek  spėju, tai gali būti kalbama apie prisegamus parametrus prie macro valdiklių, ar taip? o ta paty parametrą (tarkim filtro cut off) galivaldyti keli macro, su skirtingais min/max ir kreivėm. tokiu atveju indėliai sumuojami ir apribojami [0, 1].
+---
+
+❓ **Q6** - **Kreivės modelis (tension)**: §3.2 mini „kreivės įtempimą (tension/curve)“. Ar tai vienas skaitinis parametras kiekvienam ryšiui, ar pasirenkamų kreivių tipų (linear/exp/log/S) sąrašas?
+
+➡️ Vienas `tension` parametras [-1, 1] kiekvienam ryšiui: 0 = tiesinė, teigiamas/neigiamas = įtempimas (kaip FL mapping formulėse). Be atskirų kreivių tipų pasirinkimo.
+
+**Atsakymas:**
+kreivė turėtų būti laisvai redaguojama, pridedant lūžio taškus. kreivių tipai tinka standartiniai iš fl studio, taip pat turėtų buti snap to grid opcija, norint padaryti pavyzdziui pustoniais išdėstyta macro. 
+---
+
+❓ **Q7** - **Morph variklių ir automatizacijos konfliktas**: X/Y morph, A/B faderis, natų triggeris, rankinis rankenėlių sukimas ir FL playlist automatizacija — visi rašo į tas pačias macro reikšmes. §3 nenustato pirmumo. Kokia taisyklė?
+
+➡️ „Last-writer-wins“: macro reikšmę nustato paskutinis pasikeitęs šaltinis; jokių šaltinių užraktų ar prioritetų. Abu morph varikliai naudojami pakaitomis, paskutinis pakeitimas laimi.
+
+**Atsakymas:**
+taip
+---
+
+❓ **Q8** - **X/Y morph interpoliacija**: §3.3 — X/Y pad su 4 laisvai pasirenkamais snapshotais. Kaip skaičiuojamos tarpinės reikšmės ir ar X/Y patys yra automatizuojami?
+
+➡️ Bilinearinė interpoliacija: 4 snapshotai kampuose, X/Y ∈ [0, 1], svoriai pagal plotą. X ir Y — atskiri automatizuojami įskiepio parametrai (playlist).
+
+**Atsakymas:**
+Bilinearinė interpoliacija: 4 snapshotai kampuose, X/Y ∈ [0, 1], svoriai pagal plotą. X ir Y — atskiri automatizuojami įskiepio parametrai (playlist). jei nepasirinkti visi 4 snapšotai, tai mofninimas į "tuščią" zoną neleidžiamas.
+---
+
+❓ **Q9** - **A/B scenos: nuoroda ar kopija**: §3.3 — Octatrack scenes stilius: A ir B scenos, faderis, „gyvai keičiant/įkraunant naujus snapshotus“. Ar scena yra snapshoto **kopija**, ar **nuoroda į lizdą**? Nuo to priklauso, ar redaguojant snapshotą scena atsinaujina iškart.
+
+➡️ Scena = nuoroda į snapshoto lizdo indeksą (1..16), ne kopija. Faderis interpoliuoja A→B; pakeitus lizdo turinį ar pasirinkimą, scena atsinaujina iškart (tikras „live“ režimas).
+
+**Atsakymas:**
+Scena = nuoroda į snapshoto lizdo indeksą (1..16), ne kopija. Faderis interpoliuoja A→B; pakeitus lizdo turinį ar pasirinkimą, scena atsinaujina iškart (tikras „live“ režimas). veikimas įdentiškas octatrack - ikrauni į neaktyvią scena snapšotą (tarkim kai faderis ties A, tai B gaunasi neaktyvi). o jei įkraunama į aktyvią, tai tada gaunasi instant šuolis į tą snapšot. 
+---
+
+❓ **Q10** - **Interpoliacijos kreivės režimas**: §3.3 — „linijiniu arba S-kreivės būdu“. Ar režimas vienas globalus, ar atskiras kiekvienam morph varikliui?
+
+➡️ Atskiras nustatymas kiekvienam varikliui (X/Y ir A/B): `Linear` arba `S-curve` (smoothstep), saugoma būsenoje. Numatytasis — Linear.
+
+**Atsakymas:**
+X/Y ir A/B yra linijinis, smoothstep ir morph trukmė reikalingi snapshot'us keičiant per natas. Kadangi kursime native iskiepi, šias reikšmes galime kogeruoti kiekvienam perėjimui naudodomi natos velocity
+---
+
+❓ **Q11** - **Smoothing modelis**: §3.3 — one-pole glodinimas, §4 — dirty-check. Kur glodinama: macro reikšmės ar išėjimai? Koks laikas ir valdymas?
+
+➡️ Glodinami **tik išėjimai** (po mapping/clamp), ne macro. Globalus laikas ms (numatytasis 10, 0 = išjungta), one-pole būsena kiekvienam išėjimui. Konvergavus (ε) dirty flag nuimamas → standby ~0% CPU.
+
+**Atsakymas:**
+nelabai suprantu klausimo, tad renkuosi tavo pasiūlytą atsakymą. Taip
+---
+
+❓ **Q12** - **Natų triggerio elgsena**: §3.3 — žemiausia nata pasirenkama, sekančios natos aktyvuoja snapshotus eilės tvarka. Detalės: velocity? note-off? nata už diapazono? šuolis ar glide?
+
+➡️ Note-on aktyvuoja (velocity ignoruojama), note-off nieko nedaro; nata `base + i` → snapshotas `i + 1` (i = 0..15); už diapazono — ignoruojama. Triggeris iškart nustato macro reikšmes (matomas host/UI), o šuolį sušvelnina išėjimų smoothing. Numatyta bazinė nata — C4 (60). MIDI gavimo mechanizmą native FL pluginui patikrinsiu SDK pats (žr. faktų sąrašą).
+
+**Atsakymas:**
+nuspausta nata aktyvuoja snapšotą. žemiausia nata tiesiog indikuoja snapšotam priskirtos natų sekos pradžią. specialių "galių" ji neturi, veikia kaip ir kitos snapshot aktyvuojancios natos. (Ši ideja pasiskolinta iš camelaudio alchemy, kuri taip pat turėjo morh skyrių su tokia funkcija). Velocity nustatomorh greiti - kuo žemesnis velocity, tuo ilgesnis morh. Ši funkcija turėtų būti pasirenkama (on/off). Jei įmanoma įgalinti fl studio playlist "glide" funkcijija, kuria būtų galima labai tiksliai reguliuoti perėjimo trukme, persidengiant natom. 
+---
+
+❓ **Q13** - **Automatizuojamų parametrų sąrašas**: Kurie parametrai matomi FL automatizacijoje / playlist'e, o kurie lieka tik būsenoje?
+
+➡️ Automatizuojami: 8 macro, Morph X, Morph Y, A/B faderis. Nustatymai (Min/Max/tension, smoothing, bazinė nata, snapshotų/scenų pasirinkimai) — tik būsenoje, ne automatizacijoje.
+
+**Atsakymas:**
+Automatizuojami: macro, Morph X, Morph Y, A/B faderis, scenų A/B užkrovimas snapshotais. Nustatymai (Min/Max/tension, smoothing, bazinė nata, snapshotų/scenų pasirinkimai) — tik būsenoje, ne automatizacijoje.
+---
+
+❓ **Q14** - **Audio kelias ir flag'ai**: §4 — `FPF_Type_Effect` + pass-through **arba** `FPF_NoProcess` / tylus efektas. Kurį kelią renkamės Mixer ir Patcher suderinamumui?
+
+➡️ `FPF_Type_Effect` + paprastas audio pass-through (kopijavimas), kad veiktų abiejose aplinkose; `FPF_WantNewTick` glodinimo tick'ams. `FPF_NoProcess` tikslią elgseną patikrinsiu SDK prieš galutinį flag'ų rinkinį.
+
+**Atsakymas:**
+logiškiausia atrodo naudoti FPF_NoProcess nes kuriamas iskiepis neapdoros jokio audio.
+---
+
+❓ **Q15** - **Serializacijos formatas**: §4 — JSON arba binary ValueTree per `SaveRestoreState` (.flp / .fst). Kurį?
+
+➡️ Binary JUCE `ValueTree` stream su versijos antrašte. Serializacija FL tilt / UI sluoksnyje; matematinis variklis lieka be JUCE priklausomybių ir be dinaminės atminties audio gijoje.
+
+**Atsakymas:**
+nežinau apie ką kalbi, tai sutinku su tavo pasiūlymu
+---
+
+❓ **Q16** - **MVP UI apimtis**: §5.3 MVP = 4 macro, 2 snapshot, 1 morph slankiklis, 4 išėjimai. Kokia konkreti UI apimtis MVP ir koks dydžio/HiDPI modelis?
+
+➡️ Minimali UI: 4 rankenėlės, 2 snapshot save/load mygtukai, 1 morph faderis (A→B), mapping sąrašas su skaitiniais Min/Max/Invert/Tension laukais. Fiksuoto loginio dydžio UI su FL HiDPI skalavimu (resize — vėliau). X/Y pad, A/B scenų pasirinkimas, natų nustatymai — 2 etape.
+
+**Atsakymas:**
+taip
+---
+
+❓ **Q17** - **Verifikacija**: Kaip tikrinam „~0% CPU standby“, dirty-check, būsenos išsaugojimą ir internal controller registraciją?
+
+➡️ Variklio unit testai (atskiras CMake target be FL Studio: mapping, morph, smoothing, serializacija) + rankinis FL checklist: standby CPU, .flp reload, Patcher raudoni taškai, *Link to controller*, playlist automatizacija.
+
+**Atsakymas:**
+taip
+---
+
+❓ **Q18** - **UI kalba**: Lietuvių ar anglų?
+
+➡️ Anglų UI (FL ekosistemos konvencija, parametrų vardai anglų); dokumentacija ir komunikacija — lietuvių.
+
+**Atsakymas:**
+taip
+---
+
+## Faktai — SDK tyrimas paleistas fone (rezultatai bus panaudoti 3 rate)
+
+- Kaip FL SDK registruoja ir rodo internal controller išėjimus (`OnControllerChanged` tag'ai, pavadinimai, matomumas *Link to controller* / Patcher) — `ModulatorX` + `FL-Studio-SDK-CMake-Template`.
+- Kaip native FL efektas gauna MIDI natas (flag'ai / `MIDIIn` / Patcher MIDI routing) — SDK + forumo tema.
+- Kaip pluginas praneša host'ui apie savo pakeistus parametrus (macro reikšmių atnaujinimas iš snapshotų / natų).
+- Tiksli `FPF_NoProcess`, `FPF_WantNewTick`, `FPF_Type_Effect` elgsena.
+- `ModulatorX` struktūra, JUCE versija ir licencija; Barsay CMake šablono konfigūracija.
+- Win32 `HWND` įterpimo ir FL GUI skalavimo API.
+
+---
+
+# 2 ratas — frontier po tavo atsakymų
+
+**Užfiksuoti sprendimai iš 1 rato:** pavadinimas **Bimbieras** (`Bimbieras_x64.dll`, aplankas `Bimbieras`; projekto aplankas lieka „Žirnis“); GPL / nekomercinis; snapshotas = macro reikšmių vektorius; last-writer-wins; X/Y bilinear + automatizuojami X/Y; A/B scenos = nuorodos į lizdus (Octatrack stilius); X/Y ir A/B interpoliacija linijinė, smoothstep + trukmė — natų perėjimams, velocity → morph greitis (on/off); one-pole smoothing išėjimuose su dirty-check; automatizuojami macro, X, Y, A/B faderis, scenų užkrovimas; `FPF_NoProcess` pageidaujamas (laukia SDK patikros); binary ValueTree serializacija; unit testai + FL checklist; anglų UI. Talpos: **10 macro, iki 12 priskyrimų/macro, iki 32 snapshotų**, „+“ logika.
+
+SDK tyrimas vyksta fone — klausimai, priklausantys nuo jo (išėjimų dinaminė registracija, MIDI/glade mechanizmas, galutiniai flag'ai), bus 3 rate. Čia tik tai, ką galima spręsti dabar.
+
+**Kaip atsakyti:** `Taip` = priimi ➡️ rekomendaciją, arba įrašyk savo sprendimą.
+
+---
+
+❓ **R2-Q1** - **„Išėjimų“ sąvoka ir modelio patvirtinimas**: Native FL pluginas **negali tiesiogiai įrašyti reikšmių į kito plugino parametrus**. FL mechanizmas toks: pluginas eksponuoja virtualius valdiklius („internal controllers“), kurie atsiranda *Link to controller → Internal controller* sąraše ir Patcher raudonuose taškuose. Tu **FL pusėje** pririši norimą taikinį (pvz., filtro cutoff) prie mūsų išėjimo „Out 1“. Mūsų plugino **viduje** grandinė yra: `Macro rankenėlė → (Min/Max + kreivė) → Out N`. Tai dvi sluoksninės jungtys: (1) macro → Out plugino viduje, (2) Out → tikslinis parametras FL pusėje. Tavo Q3 atsakyme „parametrai, pridedami prie macro“ = sluoksnis (1), t. y. vidiniai Out išėjimai; „Out“ yra tarpininkas, leidžiantis valdyti **bet kurį** FL/VST parametrą be tiesioginės integracijos. Vieną Out galima FL pusėje pririšti prie kelių taikinių; kelis macro galima jungti į tą patį Out — indėliai sumuojami ir apribojami [0, 1] (kaip Q5). Ar patvirtini šį modelį?
+
+➡️ Taip — modelis `macro → (min/max + kreivė) → Out → FL link → taikinys`; „parametrai“ = vidiniai Out išėjimai; keli macro → vienas Out = suma + clamp.
+
+**Atsakymas:**
+dar šiek tiek neaišku dėl sumavimo, kaip keli macro sumuojasi į vieną "out". nasakau, jog cia klaida, tiesiog dar nesupratau logikos. Galiu pritarti tavopasiulytamvariantui, jei jis leis išpildyti mano nurodytas funkcijas, t.y. su makro valdyti po keleta skirtingų parametrų, mofinti tarp visų macro kurie turi prisegtus įvairių parametrų valdymus. taip pat parametrai pri emacro gali būti prisegti ne iš vieno o kelių skirtingų vst ar native fl pluginų. Jei tavo pasiūlymas tai įgyvendina, tada jis man tinka.
+---
+
+❓ **R2-Q2** - **„+“ logika: pradiniai kiekiai ir trynimas**: Q3 — pradedam nuo kelių, pridedam prireikus. Talpos fiksuotos compile-time (10 macro, 12 priskyrimų/macro, 32 snapshotai), kad audio gija būtų be dinaminės atminties. Kiek pradinių vienetų UI rodo, ir ar leidžiam trynimą?
+
+➡️ MVP startas: 4 macro, 2 snapshotai, 4 Out (Out skaičius galutinai po SDK tyrimo); „+“ prideda iki talpos; leidžiam ir trynimą (pašalinus macro/snapshotą, jo jungtys išvalomos); vienetų pertvarkymas (reorder) — ne MVP.
+
+**Atsakymas:**
+Taip, tik 4 snapšotai nuo pat pradziu
+---
+
+❓ **R2-Q3** - **Kreivės redaktorius: lūžio taškai ir segmentai**: Q6 — laisvai redaguojama kreivė su lūžio taškais + standartiniai FL kreivių tipai. Detalės: kiek taškų, kokia interpoliacija tarp jų, ar lieka atskiras invert toggle?
+
+➡️ Kreivė = laužtinė (breakpoints): iki 16 taškų įskaitant galus (0,0) ir (1,1); tarp taškų — tiesinė interpoliacija; FL stiliaus presetai (Linear, Exp, Log, S ir kt.) sugeneruoja pradinę taškų seką, kurią galima laisvai redaguoti; atskiras invert toggle atmetamas (kreivė gali būti mažėjanti). Min/Max lieka ir taikomi po kreivės: `out = min + curve(x) * (max - min)`.
+
+**Atsakymas:**
+pradžiai tinka tavo variantas, kai jau turėsim prototipą, matysim ar reikia tobulinti
+---
+
+❓ **R2-Q4** - **Snap-to-grid semantika**: Q6 — snap to grid, pvz., „pustoniais išdėstyta macro“. Kuriai ašiai taikomas grid ir koks žingsnis?
+
+➡️ Grid abiem ašims (X = macro įvestis, Y = išėjimo reikšmė), dalijimų skaičius konfigūruojamas (numatytasis 12 → 1/12 žingsnis „pustoniams“), snap toggle on/off; tempiami taškai prilimpa prie artimiausio grid mazgo.
+
+**Atsakymas:**
+taip
+---
+
+❓ **R2-Q5** - **X/Y pad su nepilnais kampais**: Q8 — morphing į „tuščią“ zoną neleidžiamas. Kaip elgtis, kai priskirti ne visi 4 kampai?
+
+➡️ X/Y pad neaktyvus (disabled), kol visi 4 kampai turi snapshotus; UI rodo, kurių trūksta. Alternatyva — apriboti X/Y iki priskirtų kampų stačiakampio (leistų morph išilgai kraštinės su 2 kampais) — sudėtingiau; siūlau ją 2 etapui, jei reikės.
+
+**Atsakymas:**
+Manau, jog naikinam X/Y visai, geriau padarom, jog snapšotų langas (kur išdėstyti snapšot) veikia kaip morf table. tai yra žymekliu galima tempti per visą lauką o parametrai interpoliuojami priklausomai nuo padėties tarp "liečiamų" snapšotų. toks morf modelis buvo ir mano minėtame camelaudio alchemy.
+---
+
+❓ **R2-Q6** - **A/B scenų aktyvumo taisyklė**: Q9 — Octatrack stilius: krovimas į neaktyvią sceną = paruošimas, į aktyvią = instant šuolis. Kada scena laikoma „neaktyvia“? Faderis ties A (0) → B neaktyvi. O faderiui viduryje?
+
+➡️ Scena neaktyvi tik kai jos faderio svoris = 0 (faderis visiškai kitoje pusėje). Krovimas į neaktyvią — tik paruošia (garsas nesikeičia); krovimas į aktyvią (svoris > 0) — instant šuolis į naują snapshotą (su išėjimų smoothing). Faderiui viduryje abi aktyvios → bet kuris krovimas iškart keičia garsą proporcingai svoriui. Tas pats galioja automatizuojant scenų užkrovimą (Q13).
+
+**Atsakymas:**
+taip
+---
+
+❓ **R2-Q7** - **Natų morph: trukmė, velocity, retrigger**: Q10/Q12 — velocity → morph greitis (on/off), smoothstep natų perėjimams. Reikia konkrečių skaičių ir kraštinių atvejų.
+
+➡️ Velocity režimas (toggle, numatytasis OFF): kai ON, trukmė = tiesinė atvirkštinė priklausomybė nuo velocity tarp `MinTime` ir `MaxTime` (numatyta 20 ms @ vel 127 … 1000 ms @ vel 1); kai OFF — fiksuotas `MorphTime` (numatytas 100 ms, ribos 1–2000 ms). Kreivė — smoothstep. Note-off ignoruojamas (morph užbaigiamas). Nauja nata morph'o metu → retrigger: naujas perėjimas nuo dabartinių interpoliuotų reikšmių. Glide/portamento iš playlist — laukia SDK tyrimo (3 ratas).
+
+**Atsakymas:**
+taip, tik bandom 10 ms @ vel 127
+---
+
+❓ **R2-Q8** - **MVP apimtis vs. kreivių redaktorius**: Q16 priimta (minimali MVP UI), bet Q6 reikalauja laisvos kreivės su lūžio taškais — tai rimčiausia UI dalis. Ar kreivių redaktorius bus MVP, ar 2 etape?
+
+➡️ MVP: skaitiniai Min/Max + kreivės preseto pasirinkimas (be taškų redaktoriaus); „+“ mygtukai macro/snapshotams; 1 morph faderis (A→B); 4 Out. 2 etape: laužtinių kreivių redaktorius + snap-to-grid, X/Y pad, A/B scenos, natų triggeris, velocity morph. Jei nori kreivių redaktoriaus iškart MVP — pasakyk, tai pakeis etapavimą.
+
+**Atsakymas:**
+taip
+---
+
+❓ **R2-Q9** - **Automatizacija: scenų užkrovimo parametrai**: Q13 — „scenų A/B užkrovimas snapshotais“ automatizuojamas, bet „snapshotų/scenų pasirinkimai“ tik būsenoje. Patikslinu interpretaciją.
+
+➡️ Automatizuojami discrete parametrai `Scene A Load` ir `Scene B Load` (reikšmė = snapshoto lizdo indeksas 1..32); jų pakeitimas (rankinis ar automatizacija) vyksta pagal R2-Q6 taisyklę. X/Y kampų priskyrimai lieka tik būsenoje (ne automatizacijoje).
+
+**Atsakymas:**
+taip
+---
+
+❓ **R2-Q10** - **FPF_NoProcess fallback**: Q14 — pasirinkai `FPF_NoProcess`, nes audio neapdorojamas. Ar šis flag'as egzistuoja ir kaip veikia Mixer/Patcher aplinkose — tikrinsiu SDK (tyrimas fone). Jei paaiškėtų, kad jis netinka (neegzistuoja / laužo Patcher grandinę), ar priimi fallback?
+
+➡️ Taip — fallback: `FPF_Type_Effect` + tylus pass-through (audio kopijavimas be pokyčių), `FPF_WantNewTick` glodinimui. Galutinį flag'ų rinkinį užfiksuosiu po tyrimo.
+
+**Atsakymas:**
+taip
+---
+
+## 3 rato temos (laukia SDK tyrimo ir/ar tavo atsakymų)
+
+- Išėjimų skaičius ir dinaminė registracija („+“ Out) — po SDK tyrimo + R2-Q1.
+- MIDI mechanizmas, glide/portamento feasibility, natų kraštiniai atvejai — po SDK tyrimo + R2-Q7.
+- Galutiniai `FPF_*` flag'ai — po SDK tyrimo + R2-Q10.
+- Aplankų struktūra + CMake planas (`PROJECT.md` §5.1) ir C++ klasių architektūra (§5.2) — kai visi sprendimai užfiksuoti; pateiksiu kaip pasiūlymą tvirtinimui.
+- Serializacijos schema ir versijavimas (kintami „+“ kiekiai).
+- 2 etapo funkcijų prioritetai.
+
+---
+
+# 3 ratas — frontier po 2 rato atsakymų
+
+**Užfiksuoti sprendimai iš 2 rato:**
+- Modelis `macro → (min/max + kreivė) → Out → FL link → taikinys` — priimtas (R2-Q1 sąlyga išpildyta, žr. sumavimo paaiškinimą žemiau).
+- MVP startas: **4 macro, 4 snapshotai, 4 Out**; „+“ prideda iki talpos (10 macro / 12 priskyrimų / 32 snapshotai); trynimas leidžiamas (pašalinus vienetą, jo jungtys išvalomos); reorder — ne MVP.
+- Kreivė (2 etape): laužtinė, ≤16 taškų įskaitant galus (0,0) ir (1,1), tiesinė interpoliacija tarp taškų, FL stiliaus presetai generuoja pradinę taškų seką; atskiro invert toggle nėra; `out = min + curve(x) * (max - min)`.
+- Snap-to-grid: abi ašys, konfigūruojamas dalijimų skaičius (numatytasis 12 → „pustoniams“), toggle on/off.
+- **X/Y pad naikintas visai** → vietoj jo **morph paviršius**: snapshotų laukas, per kurį tempiamas žymeklis; reikšmės interpoliuojamos pagal padėtį tarp „liečiamų“ snapshotų (CamelAudio Alchemy stilius).
+- A/B scenos: scena neaktyvi tik kai jos faderio svoris = 0; krovimas į neaktyvią = paruošimas, į aktyvią = instant šuolis (su išėjimų smoothing).
+- Natų morph: velocity režimas toggle (numatytasis OFF); ON → trukmė tiesiškai atvirkštinė velocity: **10 ms @ vel 127 … 1000 ms @ vel 1**; OFF → fiksuotas `MorphTime` (numatytas 100 ms, ribos 1–2000 ms); kreivė — smoothstep; note-off ignoruojamas; nauja nata morph'o metu = retrigger nuo dabartinių interpoliuotų reikšmių.
+- MVP apimtis: skaitiniai Min/Max + kreivės preseto pasirinkimas (be taškų redaktoriaus), „+“ mygtukai, 1 morph faderis (A→B), 4 Out. 2 etape: laužtinių kreivių redaktorius + grid, morph paviršius, A/B scenos, natų triggeris + velocity morph.
+- Automatizuojami parametrai: 10 macro, Morph X, Morph Y (morph paviršiaus žymeklis), A/B faderis, `Scene A Load`, `Scene B Load` (reikšmė = lizdo indeksas 1..32). Snapshotų pozicijos / pasirinkimai / Min/Max / kreivės / smoothing / bazinė nata — tik būsenoje.
+- `FPF_NoProcess` pageidaujamas; fallback `FPF_Type_Effect` + tylus pass-through + `FPF_WantNewTick` — priimtas.
+
+**R2-Q1 — sumavimo paaiškinimas** (kad neliktų neaiškumo, su konkrečiu pavyzdžiu):
+- Macro 1 turi priskyrimą **Out 1** (min 0, max 0.5) ir **Out 2** (min 0, max 1). Macro 2 turi priskyrimą **Out 1** (min 0, max 0.5).
+- FL pusėje tu pririši: Out 1 → VST „A“ filtro cutoff; Out 2 → native FL plugino „B“ reverb mix.
+- Macro 1 = 100 %, Macro 2 = 0 % → Out 1 = 0.5 + 0 = **0.5** (cutoff 50 %).
+- Macro 1 = 100 %, Macro 2 = 100 % → Out 1 = 0.5 + 0.5 = **1.0** (cutoff 100 %).
+- Jei abiejų priskyrimų max būtų 1: 1 + 1 = 2 → apribojama iki **1** (clamp).
+- Esmė: keli macro gali **vienu metu** stumti tą patį taikinį, kiekvienas savo indėlio ribose (addityvi moduliacija). „Last-writer-wins“ (Q7) galioja tik pačioms macro reikšmėms, ne Out indėliams.
+- Tavo sąlygos išpildytos: (1) vienas macro valdo po keletą skirtingų parametrų (iki 12 priskyrimų → skirtingi Out → skirtingi taikiniai); (2) taikiniai gali būti **bet kuriuose** VST ar native FL pluginuose — FL pusės link'ai nuo mūsų plugino nepriklauso; (3) snapshotai ir morph judina **visus** macro iš karto → visi pririšti taikiniai juda kartu.
+
+**SDK tyrimas:** praėjusios sesijos tyrimo rezultatai nebuvo išsaugoti — tyrimas paleistas iš naujo 2026-12-07, rezultatai bus `SDK-RESEARCH.md`. Nuo jo priklausantys klausimai (Out registracija / skaičius / dinaminis „+“, MIDI mechanizmas, glide feasibility, galutiniai flag'ai, host parametro pranešimai) — **4 rate**. Čia tik tai, ką galima spręsti dabar.
+
+**Kaip atsakyti:** `Taip` = priimi ➡️ rekomendaciją, arba įrašyk savo sprendimą.
+
+---
+
+❓ **R3-Q1** - **Morph paviršiaus interpoliacijos algoritmas**: R2-Q5 — snapshotai laisvai išdėstomi 2D lauke, žymeklis tempiamas, interpoliuojama tarp „liečiamų“ snapshotų. Koks algoritmas? (a) **Delaunay trianguliacija + baricentrinės koordinatės**: žymeklis trikampyje → svoriai tik to trikampio 3 snapshotams (lokalu, tikrai „tarp liečiamų“); už snapshotų gaubto (convex hull) → artimiausias gaubto kraštinės taškas; 1 snapshot → pastovi reikšmė; 2 snapshotai → projekcija į atkarpą tarp jų. (b) **Atvirkštinio atstumo svoriai (IDW)**: visi snapshotai veikia visur — paprasčiau, bet nelokalu (tolimi snapshotai visada šiek tiek maišosi).
+
+➡️ (a) Delaunay + baricentrinės — lokalus morphing atitinka tavo „tarp liečiamų snapshotų“ apibūdinimą. Trianguliacija perskaičiuojama tik redaguojant (pridėjus / pastūmus / ištrynus snapshotą), audio gijoje — tik svorių skaičiavimas iš fiksuotų duomenų, be dinaminės atminties.
+
+**Atsakymas:**
+taip
+---
+
+❓ **R3-Q2** - **Morph paviršiaus UX ir automatizacija**: Kaip snapshotai patenka į lauką ir kas automatizuojama?
+
+➡️ Naujas snapshotas automatiškai pastatomas lauke (numatytasis išdėstymas — ratu), vėliau laisvai tempiamas pele; pozicijos saugomos būsenoje, **neautomatizuojamos**. Žymeklis = automatizuojami `Morph X` / `Morph Y` parametrai (playlist). Paviršius aktyvus nuo 1 snapshoto; su A/B faderiu gyvena kartu pagal last-writer-wins (Q7).
+
+**Atsakymas:**
+Taip
+---
+
+❓ **R3-Q3** - **MVP faderio šaltiniai**: MVP dabar turi 4 snapshotus ir 1 morph faderį. Tarp ko jis interpoliuoja?
+
+➡️ A ir B = du snapshoto lizdo pasirinkimai (dropdown 1..4); faderis tiesiškai interpoliuoja A→B; išėjimai glodinami (one-pole, 10 ms). Tikrų A/B scenų „live“ krovimo semantika — 2 etape.
+
+**Atsakymas:**
+taip
+---
+
+❓ **R3-Q4** - **2 etapo eiliškumas**: 2 etapo darbai: A/B scenos, natų triggeris + velocity morph, morph paviršius, kreivių redaktorius + grid. Kokia tvarka?
+
+➡️ 2a: **A/B scenos** (natūralus MVP faderio tęsinys, mažiausias žingsnis) → 2b: **natų triggeris + velocity morph** (kai MIDI faktai patvirtinti) → 2c: **morph paviršius** → 2d: **kreivių redaktorius + snap-to-grid**. Patvirtink arba pakeisk tvarką.
+
+**Atsakymas:**
+Taip
+---
+
+❓ **R3-Q5** - **Natų triggerio kraštiniai atvejai**: Nata `base + i` → snapshotas `i + 1` (i = 0..31), bazinė nata laisvai pasirenkama. Kas, jei ta nata atitinka **tuščią ar ištrintą** snapshoto lizdą?
+
+➡️ Ignoruojama (jokio wrap-around ar „artimiausio užpildyto“); velocity režimas, kai ON, galioja visiems natų perėjimams; už diapazono natos — ignoruojamos (jau užfiksuota Q12).
+
+**Atsakymas:**
+Visi pradzioje atidaromi snapšotai pagal default turi vienodas pradines macro padėtis. naujai atidaromi snapšot automatiškai išsisaugo esamą macro padėtį. tokiu būdu niekada nebus macro kuris yra "tuščias"
+---
+
+## 4 rato temos (laukia SDK tyrimo — `SDK-RESEARCH.md`)
+
+- Out skaičius, registracija ir dinaminis „+“ (kiek internal controllers FL leidžia, ar galima pridėti runtime, kaip jie pavadinami).
+- MIDI gavimo mechanizmas (Mixer vs Patcher) + glide/portamento feasibility.
+- Galutiniai `FPF_*` flag'ai (`FPF_NoProcess` verdiktas).
+- Kaip pluginas praneša host'ui apie viduje pakeistus macro parametrus.
+- Po to: aplankų struktūra + CMake planas + C++ klasių architektūra + serializacijos schema — pateiksiu kaip pasiūlymą tvirtinimui (`PROJECT.md` §5).
+
+---
+
+# 4 ratas — frontier po SDK tyrimo (2026-12-07)
+
+**SDK tyrimas baigtas.** Pilna ataskaita su citatomis ir pasitikėjimo žymomis — `SDK-RESEARCH.md`. Svarbiausi faktai:
+
+- **Internal controllers:** `TFruityPlugInfo::NumOutCtrls` (statinis maksimumas, **fiksuotas apkrovos metu**) + `FPF_WantNewTick` + `GetName(FPN_OutCtrl)` + `PlugHost->OnControllerChanged(HostTag, Index, Value)` iš `NewTick()`. Reikšmės šiuolaikinėje FL: **0..FromMIDI_Max (2^30, 30-bit)** — ne legacy 0..65536. **Tuščias `GetName` vardas = FL slotą ignoruoja**; FL klausia `GetName()` kai vartotojas pradeda link'inimą (reflex, Image-Line) — tad aktyvūs slotai gali kisti runtime neviršijant maksimumo. Šalinimui: `FHD_KillIntCtrl` (nutraukia linkus ir ištrina susijusią automatizaciją). Augti **virš** `NumOutCtrls` nėra API.
+- **MIDI:** `MIDIIn(int &Msg)` įjungiama `Dispatcher(HostTag, FHD_WantMIDIInput, 0, 1)`; nata = `(Msg>>8)&0xFF`, velocity = `(Msg>>16)&0xFF`. Patcher'yje reikia eksplicitiško Events maršruto (MIDI Out port → „From FL Studio“ → plugin MIDI input). Mixer slot'e pattern MIDI pasiekia `MIDIIn` (ModulatorX įrodo), bet tiksli routing taisyklė — neišsiaiškinta, reikės empirinio testo. `FPF_GetNoteInput` — „not used yet“, neveikiantis kelias.
+- **Flag'ai:** `FPF_NoProcess` **egzistuoja** (1<<6), `Eff_Render` nekviečiamas; **Patcher suderinamas** (Barsay veikiančio plugino eksperimentas), Mixer — vizualinių pluginų precedentas (Fruity NoteBook). Rekomenduojamas rinkinys: `FPF_Type_Visual | FPF_WantNewTick` (= `FPF_NoProcess | FPF_NewVoiceParams | FPF_WantNewTick`). `NewTick()` — mixing thread, prieš kiekvieną mixed tick; laikas skaičiuojamas iš `GetSongMixingTime_A()` / samples-per-tick.
+- **Glide: tiesiogiai neįmanomas.** SDK neturi slide/glide/portamento API; slide notes pagal oficialų manualą veikia **tik native FL instrumentams** (voice levels), efektas voice'ų negauna.
+- **Param notify:** `OnParamChanged(HostTag, Index, Value)` — hostas įsimena/įrašo automatizaciją; `PI_Float` parametrams — float bit-cast; `ProcessParam` turi filtruoti `REC_InternalCtrl` (feedback apsauga); `FHD_SetDirty` neautomatizuojamiems pakeitimams.
+- **Architektūros prototipas:** ModulatorX = `TCPPFruityPlug` + JUCE **7.0.12** (FetchContent, GPLv3) tik GUI; `addToDesktop(0, parentHWND)`; lazy `initialiseJuce_GUI()` iš `FPD_ShowEditor`; C++17, VS2022, **tik Release** (Debug DLL FL nekrauna); deploy `Plugins\Fruity\Effects\Bimbieras\Bimbieras_x64.dll` + `Plugin.nfo`; ValueTree → IStream serializacija; UI↔audio — lock-free atomics.
+- **SDK statusas:** oficialiai nebepalaikomas/platinamas (reflex: „no longer available… look into VST/VST3/CLAP“), bet community headeriai pilni, o FL 2025 vis dar krauna native DLL (ModulatorX įrodo). Kelias veikiantis, bet oficialiai nebepalaikomas — rizika priimta Q1 (GPL/nekomercinis).
+
+**3 ratas vis dar laukia tavo atsakymų.** 4 rato klausimai nuo 3 rato atsakymų nepriklauso — gali atsakyti į abu ratus iš karto.
+
+**Kaip atsakyti:** `Taip` = priimi ➡️ rekomendaciją, arba įrašyk savo sprendimą.
+
+---
+
+❓ **R4-Q1** - **Out skaičius ir „+“ logika esant fiksuotam maksimumui**: Faktai: `NumOutCtrls` fiksuotas apkrovos metu, augti virš jo neįmanoma; bet tuščias vardas = paslėptas slotas, o FL pavadinimus klausia link'inimo metu. Variantai: (a) registruojam **32 Out** iš karto, nenaudojami paslėpti (tušti vardai); „+“ Out aktyvuoja slotą (vardas „Out N“ atsiranda link'inimo sąraše); trynimas → `FHD_KillIntCtrl` (FL pusės link'ai ir automatizacija nutraukiami — UI įspėja). (b) 32 Out visi matomi iš karto (ModulatorX stilius, paprasčiausia, jokios rizikos dėl dinaminio atidengimo). (c) mažesnis fiksuotas skaičius (8/16) — apribotų būsimus priskyrimus.
+
+➡️ (a) — 32 registruoti, „+“ atidengia po vieną, pradedam nuo 4 (kaip R2-Q2). Dinaminis atidengimas dokumentuotas (reflex), bet mūsų netestintas — MVP pradžioje empirinis testas; jei neatidengia be perkrovimo, fallback (b). Vienas Out gali būti pririštas prie kelių taikinių, keli macro gali maitinti tą patį Out — 32 magistralių pakanka su kaupu (10 macro × 12 priskyrimų gali dalintis Out).
+
+**Atsakymas:**
+Taip
+---
+
+❓ **R4-Q2** - **Glide verdiktas**: Q12 norėjai FL playlist „glide“ perėjimo trukmei reguliuoti. Tyrimas: slide notes veikia tik native instrumentams, SDK efektui slide informacijos neperduoda — **tiesiogiai neįmanoma**. Alternatyvos: vidinis morph laikas (jau suprojektuotas), pitch bend per MIDI maršrutą (papildomas sudėtingumas, neplanuojamas).
+
+➡️ Priimam: playlist glide integracijos atsisakom; tikslią perėjimo trukmę valdome **velocity→morph time** (10–1000 ms) + fiksuotu `MorphTime` + **retrigger nuo dabartinių reikšmių** persidengiančiomis natomis (natų ilgiais/dengimu galima „piešti“ perėjimus praktiškai taip pat tiksliai kaip glide).
+
+**Atsakymas:**
+taip
+---
+
+❓ **R4-Q3** - **Galutiniai flag'ai ir MIDI registracija**: Tyrimas patvirtino `FPF_NoProcess` veikimą Patcher'yje.
+
+➡️ Flag'ai: `FPF_Type_Visual | FPF_WantNewTick` (= `FPF_NoProcess | FPF_NewVoiceParams | FPF_WantNewTick`); `FPF_GetNoteInput` nenaudojam (neveikia). Jei FL smart-disable'ina pluginą ir nutraukia morph/smoothing — pridedam `FPF_CantSmartDisable` (empirinis MVP testas). MIDI registracija (`FHD_WantMIDIInput`) įjungiama **tik kai natų triggeris aktyvus** (ModulatorX pamoka: besąlyginė registracija atveda pattern MIDI ir gadina kitus režimus).
+
+**Atsakymas:**
+taip
+---
+
+❓ **R4-Q4** - **MIDI maršruto lūkesčiai**: Patcher'yje natų triggeris veiks tik vartotojui susimaršrutizavus MIDI (MIDI Out channel su portu → „From FL Studio“ Events → Bimbieras MIDI input). Mixer slot'e pattern MIDI pasiekia pluginą, bet tiksli taisyklė (kurie kanalai/track'ai) — neišsiaiškinta.
+
+➡️ Priimam: natų triggeris reikalauja MIDI maršruto (paruošiu trumpą instrukciją); pridedam **MIDI porto filtrą** (kad tik pasirinktas MIDI Out portas trigintų snapshotus, kaip ModulatorX); Mixer slot routing taisyklę empiriškai ištestuojam MVP ir dokumentuojam.
+
+**Atsakymas:**
+Pluginą naudosiu arba užkrautą kaip instrumentą, arba patcheryje. į mikserį neplanuoju jo kelti, nes tai valdiklis, nėra skirtumo kur užkrausi, parametrus visvien gali prisegti tiek iš instrumentų tiek iš efektų
+---
+
+## Kas toliau
+
+Kai 3 + 4 ratai atsakyti, frontier bus beveik tuščias. Tada pateiksiu **tvirtinimui** (`PROJECT.md` §5):
+- Aplankų struktūrą + CMake planą (Barsay headeriai + ModulatorX deploy modelis, C++17, VS2022 x64, tik Release, JUCE 7.x FetchContent GPLv3).
+- C++ klasių architektūrą: FL SDK tiltas / matematinis variklis (be dinaminės atminties audio gijoje) / JUCE UI.
+- Serializacijos schemą ir versijavimą (kintami „+“ kiekiai, ValueTree → IStream, versijos antraštė + bloko ilgis).
+
+**Empiriniai MVP testai (neišsiaiškinti faktai, `SDK-RESEARCH.md` §9):** Out slotų dinaminis atidengimas, MIDI routing mixer slot'e, smart-disable sąveika, HiDPI, `Plugin.nfo` privalomumas, `FPE_MIDI_Pitch` efektams (tik jei reikės).
+
+---
+
+# Užfiksuoti sprendimai iš 3 ir 4 ratų (2026-12-07)
+
+**3 ratas:**
+- **R3-Q1 ✓** Morph paviršius: **Delaunay trianguliacija + baricentrinės koordinatės** (lokalu — tik artimiausi „liečiami“ snapshotai); už convex hull → artimiausias kraštinės taškas; 1 snapshot → pastovi reikšmė; 2 → projekcija į atkarpą. Trianguliacija perskaičiuojama tik redaguojant, audio gijoje — tik svoriai iš fiksuotų duomenų.
+- **R3-Q2 ✓** Naujas snapshotas automatiškai pastatomas lauke (numatytasis išdėstymas — ratu), tempiamas pele; pozicijos — tik būsenoje; žymeklis = automatizuojami `Morph X` / `Morph Y`; paviršius aktyvus nuo 1 snapshoto; su A/B faderiu — last-writer-wins.
+- **R3-Q3 ✓** MVP faderis: A ir B = dropdown lizdo pasirinkimai (1..4), tiesinė interpoliacija A→B, išėjimų smoothing (one-pole, 10 ms).
+- **R3-Q4 ✓** 2 etapo tvarka: **2a A/B scenos → 2b natų triggeris + velocity morph → 2c morph paviršius → 2d kreivių redaktorius + snap-to-grid**.
+- **R3-Q5 ✓ (patikslintas)** Snapshotai **niekada nebūna „tušti“**: pradiniai 4 snapshotai turi vienodas default macro padėtis; naujai sukurtas („+“) automatiškai išsaugo esamą macro padėtį. Išvestinė taisyklė (mano interpretacija — pataisyk, jei ne taip): nata, atitinkanti **neegzistuojantį** (dar nesukurtą ar ištrintą) lizdą, ignoruojama; snapshoto turinys visada pilnas macro vektorius.
+
+**4 ratas:**
+- **R4-Q1 ✓** registruojam **32 Out** apkrovos metu; nenaudojami paslėpti (tuščias `GetName` vardas); „+“ atidengia po vieną, pradedam nuo 4; trynimas → `FHD_KillIntCtrl` (UI įspėja, kad FL link'ai/automatizacija bus nutraukti). Dinaminis atidengimas — empirinis testas MVP pradžioje; fallback: visi 32 matomi iš karto.
+- **R4-Q2 ✓** Playlist glide integracijos **atsisakom** (SDK kelio nėra); perėjimo tikslumas = velocity→morph time (10–1000 ms) + `MorphTime` + retrigger nuo dabartinių reikšmių persidengiančiomis natomis.
+- **R4-Q3 ✓ (tikslinamas)** Bazė: `FPF_Type_Visual | FPF_WantNewTick`; `FPF_CantSmartDisable` jei reikia; MIDI registracija tik kai natų triggeris aktyvus. **Tikslinama pagal R4-Q4** (instrumentinis režimas) — laukia papildomo tyrimo.
+- **R4-Q4 ✓ (patikslintas)** **Naudojimas: kaip instrumentas (channel rack) arba Patcher'yje; į mikserį neplanuojama.** Internal controller link'ai veikia nepriklausomai nuo užkrovimo vietos. Pasekmė: reikia patvirtinti tyliojo generatoriaus (`FPF_Generator` + `FPF_NoProcess`) feasibility, natų gavimą generatoriaus kontekste ir smart-disable apsaugą. **Papildomas tyrimas paleistas 2026-12-07** — rezultatai bus `SDK-RESEARCH-GENERATOR.md`.
+
+**Frontier būklė:** visi funkciniai sprendimai užfiksuoti. Liko viena techninė šaka — **instrumentinis užkrovimo režimas** (flag'ai + MIDI mechanizmas + smart-disable), laukia faktų. Kai ji užsidarys:
+1. Galutinis patvirtinimo ratas: galutinis flag'ų rinkinys + užkrovimo/MIDI maršruto instrukcija.
+2. **Architektūros pasiūlymas tvirtinimui** (`PROJECT.md` §5): aplankų struktūra, CMake planas, C++ klasės (FL SDK tiltas / matematinis variklis be dinaminės atminties audio gijoje / JUCE UI), serializacijos schema ir versijavimas, MVP checklist (instrumentas + Patcher + Out atidengimas + HiDPI + standby CPU).
+3. Tik po tavo patvirtinimo — MVP implementacija.
+
+---
+
+# 5 ratas — galutiniai techniniai patvirtinimai (2026-12-07)
+
+**Generatoriaus tyrimas baigtas** (`SDK-RESEARCH-GENERATOR.md`). Verdiktas: **tylus controller generatorius — oficialiai palaikoma FL kategorija** (Channel Rack manualas: „internal generators that control automation“; precedentai: Fruity Keyboard Controller, Fruity Envelope Controller, Control Surface, Dashboard). Svarbiausi faktai:
+- Notos generatorių pasiekia per **voice sistemą** (`TriggerVoice` / `Voice_Release` / `Voice_Kill`), ne per `MIDIIn` — **tik savo kanalo** notos (piano roll + live keyboard). Note numeris ≈ `60 + Pitch/100` (C5 = MIDI 60; FL 2025 — empirinis testas). Velocity per `FPV_GetVelocity` (0..1).
+- **`FPF_CantSmartDisable` būtinas**: FL smart-disable'ina kanalus, negaunančius note/audio/automation duomenų — tylus idle kanalas užšaldytų `NewTick`/morph.
+- `FPF_NoProcess` generatoriams tiesiogiai nepatvirtintas → **`Gen_Render` visada `Length = 0`** (dokumentuotas Osc3_VC fallback; bazinis `TCPPFruityPlug::Gen_Render` tuščias ir `Length` nekeičia — override'inti privaloma).
+- **Bonus: slide notes pasiekia native generatorius** per `FinalLevels.Pitch` (ko efektai negali) — potencialus glide-like morph valdymas, empiriškai tikrintina.
+- Kategorizaciją lemia `FPF_Generator` flagas; diegimas į `Plugins\Fruity\Generators\Bimbieras\` + `Plugin.nfo`.
+- Patcher'yje veikia kaip instrumentas; notos per Events jungtis (auto-routing — testas).
+
+**Architektūros pasiūlymas paruoštas: `ARCHITECTURE.md`** (aplankai, CMake, 3 sluoksniai, 15 parametrų, serializacija v1, MVP checklist, 2a–2d planas, rizikos).
+
+**Kaip atsakyti:** `Taip` = priimi ➡️ rekomendaciją, arba įrašyk savo sprendimą.
+
+---
+
+❓ **R5-Q1** - **Galutinis `Info` / flag'ų rinkinys**: `FPF_Type_FullGen | FPF_WantNewTick | FPF_CantSmartDisable | FPF_NoProcess`; `Gen_Render` visada `Length = 0`; `NumParams = 15`, `DefPoly = 0`, **`NumOutCtrls = 32`** (pagal R4-Q1 — tyrimo juodraštis siūlė 4, bet tai prieštarautų „+“ Out sprendimui), `NumOutVoices = 0`; `LongName = "Bimbieras"`; deploy į `Generators\Bimbieras\` + `Plugin.nfo`, tik Release. Jei `FPF_NoProcess` × generatorius testuose sukels problemų — nuimam `NoProcess` (`Length = 0` lieka).
+
+➡️ Taip — kaip išvardyta; `FPF_NoProcess` lieka deklaratyvus, `Length = 0` — praktinė garantija.
+
+**Atsakymas:**
+taip
+---
+
+❓ **R5-Q2** - **Natų triggeris per voice sistemą (ne `MIDIIn`)**: `TriggerVoice` → note = `60 + round(Pitch/100)`, velocity = `FPV_GetVelocity × 127`; `Voice_Release` / `Voice_Kill` — tik voice slotų tvarkymas (fiksuotas masyvas, be heap), morph tęsiasi pagal `MorphTime`; chord'ai = last-note-wins retrigger; tik savo kanalo notos → **porto filtras nereikalingas** channel režimui; `MIDIIn` MVP nenaudojam (lieka empirinis fallback Patcher FX režimui, jei voice sistema ten neveiktų). Pitch→note mapping empiriškai tikrinam FL 2025 (2b etape).
+
+➡️ Taip — voice sistema yra dokumentuotas generatorių notų kelias (Osc3_VC/Saw_VC precedentas); tai paprasčiau ir tiksliau nei `MIDIIn` + porto filtras.
+
+**Atsakymas:**
+taip
+---
+
+❓ **R5-Q3** - **Slide notes bonus**: kaip generatorius galime gauti FL slide notų pitch interpoliaciją (`FinalLevels.Pitch`) — efektai to negali. Ar įtraukiam empirinį testą į 2b etapą?
+
+➡️ Taip — testas be pažado: jei pavyks išgauti slide trukmę/interpoliaciją, galėsim pridėti glide-like morph valdymą kaip papildomą 2b funkciją; MVP apimties nekeičia.
+
+**Atsakymas:**
+taip
+---
+
+❓ **R5-Q4** - **Architektūros patvirtinimas (`PROJECT.md` §5)**: peržiūrėk `ARCHITECTURE.md` — aplankų struktūra, CMake planas (JUCE 7.0.12 FetchContent, SDK tiesiai į DLL, Release-only, Generators deploy), 3 sluoksniai (Bridge / Engine be heap audio gijoje / JUCE UI), 15 automatizuojamų parametrų su stabiliais indeksais, serializacija v1 (versija + bloko ilgis), MVP apimtis + unit testai + FL checklist, 2a–2d planas.
+
+➡️ Patvirtinti — tai atitinka visus 1–4 ratų sprendimus ir SDK faktus. Po patvirtinimo pradedu MVP implementaciją (Build → FL checklist → unit testai).
+
+**Atsakymas:**
+taip
+---
+
+## Po 5 rato
+
+Jei visi atsakymai „Taip“ / patvirtinta — **frontier tuščias, bendras supratimas pasiektas**: pradedu MVP implementaciją pagal `ARCHITECTURE.md` §6. Jei turi pastabų architektūrai — įrašyk prie R5-Q4, pataisysiu prieš pradedant.
+
+---
+
+# MVP implementacijos statusas (2026-12-07)
+
+- **5 ratas patvirtintas** (visi atsakymai „taip“, architektūra patvirtinta pokalbyje) — implementacija pradėta.
+- **Build pavyko:** `build/dist/Bimbieras_x64.dll` (Release x64; MSVC 14.44 + Ninja + CMake 4.4.5; JUCE 7.0.12 per FetchContent — suderinama su CMake 4.x). Eksportas `CreatePlugInstance` patikrintas (`dumpbin`).
+- **Unit testai: 117 patikrų, 0 klaidų** (`build/BimbierasTests.exe`): mapping suma/clamp, invertuoti range'ai, kreivės, snapshot capture/recall, A/B faderis, smoothing konvergencija + standby dirty-check, talpos (10/12/32/32), trynimo jungčių valymas, Out atidengimas, serializacijos roundtrip + versijos apsauga, ring overflow.
+- **Diegimas:** `install-fl` target paruoštas, bet rašymas į `C:\Program Files\Image-Line\FL Studio 2026\Plugins\Fruity\Generators\Bimbieras\` reikalauja **admin teisių** — vartotojas paleidžia iš elevated shell arba kopijuoja ranka (`Bimbieras_x64.dll` + `Plugin.nfo`).
+- **Laukia vartotojo FL checklist** (`ARCHITECTURE.md` §6): instrumentinis užkrovimas, Out link'ai, Patcher raudoni node'ai, standby CPU, .flp reload, HiDPI, Out dinaminis atidengimas, smart-disable.
+- Pastaba: šioje mašinoje **FL Studio 2026** (tyrimai referavo FL 2025 — empiriniai testai parodys skirtumus, ypač voice/pitch elgseną 2b etapui).
+
+---
+
+# 6 ratas — talpų pakeitimai ir 2 etapo implementacija (2026-12-08)
+
+Vartotojo nurodymai: „prototipo valdikliai veikia“; padidinti smoothing max iki 3 s; max Out iki 60 („teoriškai po 6 individualius out kiekvienam macro“); sutrumpinti Out žymėjimą; tęsti likusias funkcijas be leidimų klausinėjimo (tik sprendimų neaiškumai). GUI dizaino nepatogumai pripažįstami — sprendžiami būsimose versijose, ne šioje sesijoje.
+
+❓ **R6-Q1** - **Out žymėjimo schema**: „A1, A2…“ galima suprasti dvejopai: (a) raidė = macro grupė — A1–A6 = Macro 1, B1–B6 = Macro 2, …, J1–J6 = Macro 10; (b) viena seka A1–A60.
+
+➡️ (a) — atitinka „po 6 out kiekvienam macro“ modelį; FL link'ų sąraše matosi grupės. Priskyrimai lieka laisvi (bet kuris macro → bet kuris out), raidės — tik pavadinimas.
+
+**Atsakymas:**
+Raidė = macro (pasirinkta pokalbyje 2026-12-08)
+---
+
+**Užfiksuoti pakeitimai (vartotojo nurodymai, ne klausimai):**
+- **Out talpa 60** (`kMaxOuts = 60`, `NumOutCtrls = 60` apkrovos metu). Kaukės 64-bit (`uint64_t`) — 32-bit nebetinka. Registravimo/„+“/trynimo semantika nepakeista (R4-Q1).
+- **Numatytasis mapping**: Macro i → pirmas savo grupės out (A1, B1, C1, D1); pradiniai 4 aktyvūs out = tie patys.
+- **Smoothing max 3000 ms** (buvo 1000 engine'e / 200 UI); default 10 ms lieka; UI slankiklis su skew (smulki kontrolė žemame gale).
+- **Pririštų parametrų rodymas**: SDK **neturi** funkcijos, išvardijančios, kokie FL taikiniai pririšti prie internal controller (vienintelis link'ų API — `FHD_KillIntCtrl`, nutraukimui). Todėl Bimbieras rodo **vidinę** pusę: kiekvieno Out tooltip'e — jį maitinantys macro („Fed by: M1, M3“). FL pusės taikinių pluginas nežino ir negali žinoti.
+- **2a–2d implementuoti** pagal užfiksuotus 1–5 ratų sprendimus (scenos R2-Q6; notos per `TriggerVoice` R5-Q2, velocity→time R2-Q7, smoothstep, retrigger; morph paviršius Delaunay+baricentrinės R3-Q1/Q2; kreivių laužtinė ≤16 taškų + grid R2-Q3/Q4). Serializacija **v2** (v1 kraunasi su default'ais). `Scene A/B Load` ir `Morph X/Y` parametrai aktyvūs — visi 15 automatizuojami.
+- **Unit testai: 212 patikrų, 0 klaidų** (buvo 117). Build + `CreatePlugInstance` eksportas patikrinti.
+
+**Laukia vartotojo FL 2026 empirinių testų (nauji):**
+1. 60 Out registracija + dinaminis atidengimas (ar FL priima 60; ar „+“ atidengia be perkrovimo) — svarbiausias nežinomas.
+2. Notų mapping: „Note trigger“ skydelyje „Last: C5 v100“ indikatorius — patikrinti C5=MIDI60 per kelias oktavas (FL 2026 voice levels pokytis).
+3. Velocity→morph time (10 ms @127 … 1000 ms @1), retrigger persidengiančiomis natomis.
+4. Morph paviršius: node'ų drag, žymeklio drag, interpoliacija; `Morph X/Y` automation.
+5. `Scene A/B Load` automation (R2-Q6 taisyklė).
+6. Kreivių redaktorius + grid; .flp v1→v2 migracija (seni projektai).
+7. Patcher Events routing notoms (auto ar rankinė jungtis).
+8. Standby CPU su 60 out; smart-disable; HiDPI (langas dabar 760×600).
+
+---
+
+# 7 ratas — UX pataisymai (2026-12-08, vėlyva sesija)
+
+Vartotojas: „Funkciškai kol kas viskas atrodo gerai, laikome kad pagrindinės funkcijos veikia.“ Pateiktas pataisymų sąrašas (įgyvendintas šioje sesijoje):
+
+**Užfiksuoti pakeitimai (vartotojo nurodymai):**
+1. **RMB kontekstinis meniu** parametrams — automatizacija pasiekiama tiesiogiai iš channel rack (ne tik per Patcher). `FHD_ShowStandardParamMenu` ant macro rankenėlių, AB faderio, Load A/B mygtukų, Morph X/Y (per paviršiaus RMB).
+2. **Laisvai keičiamas lango dydis** (prioritetas) — `FPD_WindowMinMax` (min 700×530, max 2000×1600, žingsnis 1) + kampinis gripperis + `FHD_EditorResized`; adaptive layout.
+3. **Out skaičiaus spinbox** (up/down + rankinis įvedimas), **nuoseklus aktyvavimas** Out 1..N; grupinis (A/B/C/D) aktyvumas pašalintas.
+4. **Didesni macro mygtukai** (~63 px rankenėlės).
+5. **Mojibake pataisyta** — „Assignments — Macro“, „Morph A → B“ simboliai rodyti iškraipyti; ASCII eilutės + `/utf-8` MSVC vėliavėlė (šakninė priežastis: MSVC skaitė UTF-8 šaltinį kaip cp1257).
+6. **Kreivės presetų dropdown pašalintas** iš priskyrimų eilutės ir „...“ redaktoriaus (Linear/Exp/Log/S-Curve); lieka viena laisvai redaguojama kreivė. Presetai engine'e palikti tik senų failų suderinamumui.
+7. **Snapshotai 25** (buvo 32) → **5×5 matrica**; du vaizdavimo režimai (**Free / Matrix**), perjungiami vartotojo; abu palaiko tą patį X/Y morph (automatizacija/priskyrimai išlieka, macro padėtys perskaičiuojamos). **„Load“ pašalintas** — paspaudimas ant snapshot iškart morfina į jį; **„Save to...“** (pasirinkti snapshotą ir įrašyti), **„Update“** (perrašyti pasirinktą), **„+“** (naujas iš esamų macro).
+8. **Trys sekcijos** (Macro / Assignments / Morph); **Assignments sutraukiama** → Morph išsiplėčia.
+9. **Morph A/B dropdown → „Load A“ / „Load B“ armed mygtukai**: paspaudus → armed, tada snapshot paspaudimas arba MIDI nata įkrauna į sceną; mygtukas pats deaktyvuojasi; antras paspaudimas = atšaukti.
+
+**Sprendimų klausimai (atsakyti pokalbyje):**
+❓ **R7-Q1** - Out pervadinimas po nuoseklaus aktyvavimo: palikti A1–J6 ar numeriai?
+**Atsakymas:** **Numeriai 1–60** (Out 1..Out 60), default mapping Macro i → Out i+1. (Ankstesnis R6-Q1 raidžių pasirinkimas pakeistas.)
+❓ **R7-Q2** - Recall paspaudus snapshotą: momentinis šuolis ar sklandus morph?
+**Atsakymas:** **Sklandus morph** per `MorphTime` (default 100 ms), smoothstep — tas pats mechanizmas kaip notų morph.
+
+**Įgyvendinta:** serializacija **v3** (v1/v2 kraunasi; 26–32 snapshotai apkerpami; v1/v2 Out grupių kaukė normalizuojama į nuoseklų prefiksą; `morphView` laukas; `armedScene` transient). Nauji engine keliai: `SetOutCount`, `SetArmScene`, timed `RecallSnapshot`, `Settings.morphView`. **Unit testai: 260 patikrų, 0 klaidų** (buvo 212). Build + eksportas patikrinti.
+
+**Laukia vartotojo FL 2026 empirinių testų (nauji UX):**
+1. RMB meniu channel rack instancijai (ar `FHD_ShowStandardParamMenu` veikia FL 2026).
+2. Laisvas lango dydis: krašto tempimas + gripperis; ar FL gerbia `FPD_WindowMinMax`/`FHD_EditorResized`.
+3. Out 1–60 nuoseklus aktyvavimas spinbox'u; link'inimas; sumažinimo link'ų nutraukimas.
+4. Free/Matrix perjungimas; sklandus recall; Save to.../Update/+; .flp v2→v3 migracija.
+5. Load A/B armed srautas (snapshot paspaudimas + nata).
+6. Sutraukiama Assignments; mojibake pašalintas.
+
+---
+
+# 8 ratas — UI ergonomika + smoothing semantika (2026-12-09)
+
+Vartotojas: „Funkciškai kol kas viskas atrodo gerai, laikome jog pagrindinės funkcijos veikia.“ Pataisymų sąrašas + screenshot `User/pataisyk1.png` (7 pažymėti taškai). Įgyvendinta šioje sesijoje.
+
+**Užfiksuoti pakeitimai (vartotojo nurodymai):**
+1. **Smoothing veikia tik X/Y morph**; macro rankenėlės ir morph A/B — **realiu laiku**. Engine: one-pole glide'as taikomas morph žymekliui, Out'ai instant; kiti macro rašytojai (macro input, faderis, scenų krovimas, recall, nata) glide'ą nutraukia šuoliu į taikinį.
+2. **Sekcijų sutraukimas pašalintas** (neveikė ir nebereikalingas) — viskas išdėstyta ergonomiškai baziniame dydyje.
+3. **Lango didinimas proporcingas** — vienodas UI scale (`content_` + `AffineTransform`), fiksuotas kraštinių santykis; jokių ištemptų kraštinių/išdarkyto meniu.
+4. **Min/max slideriai pašalinti** iš Assignments (diapazoną formuoja perdavimo kreivė); stulpelis susiaurintas, Morph/snapshot X/Y laukas padidintas.
+5. **„Out ...“ → trumpi „A1“, „A2“…** priskyrimų eilutėje.
+6. **AB faderio skaitinis langelis pašalintas**.
+7. **„Load A“ / „Load B“ sulygiuoti su morph sliderio kraštais** (estetika).
+8. **„Outs“ → „Assignment points“, perkelta į viršutinę juostą**.
+9. **Knob dizainas perdirbtas**: burbulas pakeistas lanku + rodykle (maži poslinkiai įskaitomi), pavadinimai centruoti, „x“ nebesugrūstas; plokščia tema visiems valdikliams.
+
+**Sprendimų klausimai (atsakyti pokalbyje):**
+❓ **R8-Q1** - Ar FL pusės internal controller vardai irgi tampa A1–A60 (esami „Out N“ link'ai nutrūksta), ar FL lieka Out 1–60?
+**Atsakymas:** **A1–A60 visur** (UI + FL `FPN_OutCtrl`). (R7-Q1 numerių pasirinkimas pakeistas vardų nuoseklumui su UI.)
+❓ **R8-Q2** - Kas lieka priskyrimo eilutėje pašalinus min/max?
+**Atsakymas:** **A# + kreivės miniatiūra** (efektyvi perdavimo forma) + „...“ + „x“.
+❓ **R8-Q3** - Kaip rodyti knob poziciją, kad maži poslinkiai būtų įskaitomi?
+**Atsakymas:** **Lankas + rodyklė**, be skaitinio rodmens.
+
+**Įgyvendinta:** `Theme.h` (plokščia tema), `content_` proporcingas scale, CurveEditor overlay per visą langą, Assignments be collapse/min/max, OutPanel viršutinėje juostoje, MorphPanel be text box + sulygiuoti Load mygtukai, `FPN_OutCtrl` vardai A1–A60, `FPD_WindowMinMax` min/max pagal naują aspect. Serializacija **nepakeista (v3)** — legacy min/max lieka engine'e ir taikomi, UI jų neberodo/nekeičia. **Unit testai: 288 patikros, 0 klaidų** (buvo 260; smoothing testai perrašyti ant X/Y glide'o + naujas `testRealtimeMacroFaderRecall`).
+
+**Laukia vartotojo FL 2026 empirinių testų (nauji):**
+1. Proporcingas resize: gripperis + krašto tempimas; ar transform scale korektiškas FL HWND'e (pelė, popup'ai, repaint); letterbox paraštės.
+2. A1–A60 *Link to controller* sąraše; esami „Out N“ link'ai nutrūksta → perkurti.
+3. Smoothing: lėtas X/Y glide'as; macro/fader instant; glide'o perėmimas sukant rankenėlę.
+4. Assignments miniatiūros + „...“ per visą langą; Load A/B lygiuotė; knob įskaitomumas.
+
+
