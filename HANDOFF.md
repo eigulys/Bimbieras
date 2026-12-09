@@ -47,7 +47,7 @@
 ## Aplinka (svarbu naujai sesijai)
 
 - Windows, shell **cmd.exe**. Projektas: `D:\Documents\AI projektai\Žirnis`.
-- **Veikiančio git repo nėra**: `.git` — tuščias katalogas. Jei reikės — pasiūlyti vartotojui `git init`.
+- **Git repo veikia** (nuo 2026-12-09): `origin` = `https://github.com/eigulys/Bimbieras.git`, šaka `main` (track'ina `origin/main`). Pradinis commit `a00e842` (93 failai) ant GitHub „Initial commit“; remote LICENSE buvo MIT — vartotojo sprendimu perrašyta **GPL v3**. `.gitignore` neša `build/`, `dist/`, `.qwen/`, `User/ui-check-*.png`, `User/preview-*.png`; `User/pataisyk1.png` (sprendimų screenshot) track'inamas.
 - Toolset'ai — `C:\Users\eigulys\Documents\AlchemyBridge\tools\`:
   - MSVC: `...\tools\MSVC\VC\Auxiliary\Build\vcvars64.bat` (14.44.35207).
   - CMake 4.4.5: `...\tools\cmake-4.4.5-windows-x86_64\bin\cmake.exe` (**nėra PATH'e**).
