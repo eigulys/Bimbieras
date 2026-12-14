@@ -1,8 +1,24 @@
-# Sesijos handoff — „Bimbieras“ (2026-12-09)
+# Sesijos handoff — „Bimbieras“ (atnaujinta 2026-12-14)
 
 **Tęsiame naujoje sesijoje.** Šis dokumentas — įžanga; visi sprendimai ir detalės žemiau nurodytuose failuose.
 
-## TL;DR būsena
+## 9 rato būsena (2026-12-14) — `PLAN.md` E0–E6
+
+- **E0 baseline — ✅:** `build.bat` žalias; `BimbierasTests.exe` 288/0; baseline PNG užfiksuoti naujais vardais: `User/ui-check-r9-base-760.png`, `User/ui-check-r9-base-1140.png`.
+- **E1 diagnostika — kodo dalis ✅, laukiama vartotojo FL eksperimentų.** `Source/Bridge/BimbierasPlugin.h` pridėti du compile-time toggle'ai (abu default `0`; patikrinta, kad variantas `1/1` kompiliuojasi):
+  - `BIMBIERAS_DEBUG_LOG` — CRT `fprintf` į `%TEMP%\bimbieras_log.txt`: `Dispatcher` ID/Index/Value, `ProcessParam` idx/val/RECFlags, `NewTick` out siuntimai (index, raw, float), `uiCommand` (type/a/b/out/curve/x/y/ptCount), `TriggerVoice` (handle/note/vel), `Voice_Release/Kill`.
+  - `BIMBIERAS_REASSERT` — `NewTick` kas **250 ms** persiunčia `OnControllerChanged` visiems aktyviems Out'ams (nepriklausomai nuo pokyčio); `reassertTimer_` — mixing thread, be heap/lock.
+- **E1 FL eksperimentų checklist'as (vartotojas; po kiekvieno žingsnio — `%TEMP%\bimbieras_log.txt` išsaugoti kopija):**
+  1. Paruoštis: `BimbierasPlugin.h` toggle'ai → `DEBUG_LOG=1`, `REASSERT=0`; `build.bat`; `install-admin.bat`; FL instanciją pašalinti + įkelti iš naujo.
+  2. (a) channel rack: link target knob → macro „Link to controller" → judinam macro → **target seka** (baseline OK).
+  3. (b) rankiai pajudinti target knob'ą → judinti macro → target **nebejuda** (bug reprodukcija); log'e tuo tarpu matytis `NewTick send out=…` reikšmėms keičiantis → įrodo, kad plugin event'us siunčia, problema FL pusėje.
+  4. (c) `REASSERT=1` → build → deploy → reload → pakartoti (b): jei target **vėl seka** po rankinio tweak'io → fix = palikti reassert kaip nuolatinę elgseną (be define; fiksuoti GRILLING/E1 rezultatu).
+  5. (d) jei ne — po praradimo atidaryti link dialog → „Reset" (be projekto reload) → užfiksuoti, ar atkuria sekimą.
+  6. (e) Patcher kontrolė: tas pats flow ten turi veikti (patvirtinti, kad skirtumas tik channel rack).
+  7. Rezultatą (c/d/e + log'ų išvadas) įrašyti į HANDOFF/GRILLING → tada arba reassert fix, arba D12 fallback: dokumentuota FL riba + Patcher workaround (`README.md` + `HANDOFF.md`).
+- **E2–E6 — nepradėti.**
+
+## TL;DR būsena (8 ratas)
 
 - **Pagrindinės funkcijos vartotojo patvirtintos veikiančiomis** FL 2026 („funkciškai kol kas viskas atrodo gerai“). MVP + 2a–2d + 7 rato UX + **8 rato UI/semantikos pataisymai** įgyvendinti.
 - **Unit testai žali: 288 patikros, 0 klaidų** (`build\BimbierasTests.exe`; buvo 260).

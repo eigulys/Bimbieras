@@ -7,10 +7,38 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <intrin.h>
 
 namespace bimbieras {
+
+#if BIMBIERAS_DEBUG_LOG
+// Debug-only trace: UCRT FILE-level locking makes concurrent fprintf from the
+// mixing/GUI threads safe; no juce::File, no heap beyond the one-time fopen.
+static FILE* bimbierasLog()
+{
+    static FILE* f = []() -> FILE* {
+        char dir[MAX_PATH];
+        const DWORD n = GetTempPathA(MAX_PATH, dir);
+        if (n == 0 || n >= MAX_PATH)
+            return nullptr;
+        char path[MAX_PATH + 32];
+        std::snprintf(path, sizeof(path), "%sbimbieras_log.txt", dir);
+        FILE* fp = nullptr;
+        if (fopen_s(&fp, path, "a") != 0)
+            return nullptr;
+        std::fprintf(fp, "\n=== session tick=%llu ===\n", GetTickCount64());
+        std::fflush(fp);
+        return fp;
+    }();
+    return f;
+}
+#define BIM_LOG(...) do { FILE* f_ = bimbierasLog(); \
+    if (f_) { std::fprintf(f_, __VA_ARGS__); std::fflush(f_); } } while (0)
+#else
+#define BIM_LOG(...) ((void)0)
+#endif
 
 static HINSTANCE gDLLInstance = nullptr;
 
@@ -102,6 +130,8 @@ void BimbierasPlugin::hideEditor()
 
 intptr_t _stdcall BimbierasPlugin::Dispatcher(intptr_t ID, intptr_t Index, intptr_t Value)
 {
+    BIM_LOG("Dispatcher ID=%lld Index=%lld Value=%lld\n",
+            (long long)ID, (long long)Index, (long long)Value);
     switch (ID) {
         case FPD_ShowEditor:
             if (Value != 0)
@@ -158,6 +188,7 @@ int _stdcall BimbierasPlugin::ProcessEvent(int EventID, int EventValue, int Flag
 
 int _stdcall BimbierasPlugin::ProcessParam(int Index, int Value, int RECFlags)
 {
+    BIM_LOG("ProcessParam idx=%d val=%d rec=0x%x\n", Index, Value, (unsigned)RECFlags);
     if (Index < 0 || Index >= kNumParams)
         return 0;
 
@@ -299,8 +330,25 @@ void _stdcall BimbierasPlugin::NewTick()
     uint64_t changed = engine_.takeOutChangedMask();
     while (changed != 0) {
         const int i = lowestBit64(changed);
-        PlugHost->OnControllerChanged(HostTag, i, engine_.outSdkValue(i));
+        const intptr_t v = engine_.outSdkValue(i);
+        BIM_LOG("NewTick send out=%d raw=%lld val=%.4f\n",
+                i, (long long)v, rawToFloat(static_cast<int>(v)));
+        PlugHost->OnControllerChanged(HostTag, i, v);
     }
+
+#if BIMBIERAS_REASSERT
+    // D12 candidate fix: FL's global link manager can orphan a channel-rack
+    // link after a manual target tweak; periodic re-assert revives it.
+    reassertTimer_ += dt;
+    if (reassertTimer_ >= 0.25f) {
+        reassertTimer_ = 0.f;
+        const uint64_t active = engine_.outMask();
+        for (int i = 0; i < kMaxOuts; ++i) {
+            if (active & (1ull << i))
+                PlugHost->OnControllerChanged(HostTag, i, engine_.outSdkValue(i));
+        }
+    }
+#endif
 
     for (int i = 0; i < kMaxMacros; ++i)
         paramMirror_[i].store(engine_.macroValue(i), std::memory_order_relaxed);
@@ -364,21 +412,26 @@ TVoiceHandle _stdcall BimbierasPlugin::TriggerVoice(PVoiceParams VoiceParams, in
             vf = VolumeToVelocity(VoiceParams->InitLevels.Vol);
         int vel = static_cast<int>(std::lround(vf * 127.f));
         vel = vel < 1 ? 1 : (vel > 127 ? 127 : vel);
+        BIM_LOG("TriggerVoice handle=%d note=%d vel=%d\n", (int)handle, note, vel);
         lastNote_.store(note, std::memory_order_relaxed);
         lastVel_.store(vel, std::memory_order_relaxed);
         engine_.triggerNote(note, vel);
+    } else {
+        BIM_LOG("TriggerVoice handle=%d (no VoiceParams)\n", (int)handle);
     }
     return handle;
 }
 
 void _stdcall BimbierasPlugin::Voice_Release(TVoiceHandle Handle)
 {
+    BIM_LOG("Voice_Release handle=%d\n", (int)Handle);
     if (Handle >= 1 && Handle <= kVoiceSlots)
         voiceSlots_[Handle - 1].clear(std::memory_order_release);
 }
 
 void _stdcall BimbierasPlugin::Voice_Kill(TVoiceHandle Handle)
 {
+    BIM_LOG("Voice_Kill handle=%d\n", (int)Handle);
     if (Handle >= 1 && Handle <= kVoiceSlots)
         voiceSlots_[Handle - 1].clear(std::memory_order_release);
 }
@@ -413,6 +466,9 @@ void BimbierasPlugin::uiSetMorphXY(float x, float y)
 
 bool BimbierasPlugin::uiCommand(const Command& c)
 {
+    BIM_LOG("uiCommand type=%d a=%d b=%d out=%d curve=%d x=%.4f y=%.4f ptCount=%d\n",
+            static_cast<int>(c.type), c.a, c.b, c.out, c.curve,
+            static_cast<double>(c.x), static_cast<double>(c.y), c.ptCount);
     if (!engine_.pushCommand(c))
         return false;
     PlugHost->Dispatcher(HostTag, FHD_SetDirty, 0, 0);

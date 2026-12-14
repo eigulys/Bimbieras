@@ -8,6 +8,17 @@
 #include <atomic>
 #include <memory>
 
+// --- E1 diagnostics (PLAN.md D12): flip to 1 for the FL link-loss experiments ---
+// BIMBIERAS_DEBUG_LOG: CRT fprintf trace to %TEMP%\bimbieras_log.txt.
+// BIMBIERAS_REASSERT:  NewTick re-sends OnControllerChanged for all active Outs
+//                      every 250 ms (candidate fix for channel-rack link override).
+#ifndef BIMBIERAS_DEBUG_LOG
+#define BIMBIERAS_DEBUG_LOG 0
+#endif
+#ifndef BIMBIERAS_REASSERT
+#define BIMBIERAS_REASSERT 0
+#endif
+
 namespace bimbieras {
 
 class PluginEditor;
@@ -74,6 +85,10 @@ private:
 
     // Voice slots: unique handles; note->snapshot morph is last-note-wins.
     std::atomic_flag voiceSlots_[kVoiceSlots] = {};
+
+#if BIMBIERAS_REASSERT
+    float reassertTimer_ = 0.f;   // mixing thread only (NewTick)
+#endif
 };
 
 } // namespace bimbieras
