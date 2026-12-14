@@ -5,7 +5,7 @@
 ## 9 rato būsena (2026-12-14) — `PLAN.md` E0–E6
 
 - **E0 baseline — ✅:** `build.bat` žalias; `BimbierasTests.exe` 288/0; baseline PNG užfiksuoti naujais vardais: `User/ui-check-r9-base-760.png`, `User/ui-check-r9-base-1140.png`.
-- **E1 diagnostika — kodo dalis ✅, laukiama vartotojo FL eksperimentų.** `Source/Bridge/BimbierasPlugin.h` pridėti du compile-time toggle'ai (abu default `0`; patikrinta, kad variantas `1/1` kompiliuojasi):
+- **E1 diagnostika — kodo dalis ✅, laukiama vartotojo FL eksperimentų.** `Source/Bridge/BimbierasPlugin.h` pridėti du compile-time toggle'ai (projekto default — abu `0`; patikrinta, kad variantas `1/1` kompiliuojasi). **Dėmesio: HEAD `794d52b` įkomituotas vartotojo vietinis `REASSERT=1` (pasiruošimas eksperimentui); `DEBUG_LOG` vis dar 0 — eksperimento (b) žingsniui perjunk į 1. `build\dist\Bimbieras_x64.dll` sukompiliuotas dar su 0/0 — prieš deploy būtinai perleisk `build.bat`. Po eksperimento, jei reassert fix nepaliekamas, grąžinti abu į 0:**
   - `BIMBIERAS_DEBUG_LOG` — CRT `fprintf` į `%TEMP%\bimbieras_log.txt`: `Dispatcher` ID/Index/Value, `ProcessParam` idx/val/RECFlags, `NewTick` out siuntimai (index, raw, float), `uiCommand` (type/a/b/out/curve/x/y/ptCount), `TriggerVoice` (handle/note/vel), `Voice_Release/Kill`.
   - `BIMBIERAS_REASSERT` — `NewTick` kas **250 ms** persiunčia `OnControllerChanged` visiems aktyviems Out'ams (nepriklausomai nuo pokyčio); `reassertTimer_` — mixing thread, be heap/lock.
 - **E1 FL eksperimentų checklist'as (vartotojas; po kiekvieno žingsnio — `%TEMP%\bimbieras_log.txt` išsaugoti kopija):**
