@@ -16,7 +16,7 @@
 #define BIMBIERAS_DEBUG_LOG 0
 #endif
 #ifndef BIMBIERAS_REASSERT
-#define BIMBIERAS_REASSERT 0
+#define BIMBIERAS_REASSERT 1
 #endif
 
 namespace bimbieras {

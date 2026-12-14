@@ -16,6 +16,7 @@
   5. (d) jei ne — po praradimo atidaryti link dialog → „Reset" (be projekto reload) → užfiksuoti, ar atkuria sekimą.
   6. (e) Patcher kontrolė: tas pats flow ten turi veikti (patvirtinti, kad skirtumas tik channel rack).
   7. Rezultatą (c/d/e + log'ų išvadas) įrašyti į HANDOFF/GRILLING → tada arba reassert fix, arba D12 fallback: dokumentuota FL riba + Patcher workaround (`README.md` + `HANDOFF.md`).
+- **Sesija uždaryta 2026-12-14 laukiant vartotojo E1 FL eksperimento rezultatų.** Nauja sesija: FIRST paklausti/perskaityti eksperimento rezultatus (a–e punktai + `%TEMP%\bimbieras_log.txt` įžvalgos) → užfiksuoti E1 rezultatą (fix arba D12 fallback) → tik tada tęsti **E2** (engine + serializacija v4). Vartotojas žadėjo duomenis kitoje sesijoje.
 - **E2–E6 — nepradėti.**
 
 ## TL;DR būsena (8 ratas)
@@ -41,7 +42,7 @@
 
 ## Naujos sesijos pradžia
 
-1. Perskaityk šį failą + `GRILLING.md` 8 ratą (naujausi sprendimai ir empirinių testų sąrašas).
+1. Perskaityk šio failo „9 rato būsena“ skiltį + `PLAN.md` (E0–E6 vykdymo planas) + `GRILLING.md` 8 ratą. **Pirmiausia — vartotojo E1 FL eksperimento rezultatai** (žr. aukščiau); be jų E1 nefiksuojamas, bet E2 galima tęsti susitarus.
 2. Paklausk vartotojo FL 2026 testų rezultatų (arba jie bus pateikti iškart) → taisom, kas neveikia.
 3. **SDK iš naujo netyrinėti** — faktai `SDK-RESEARCH*.md` + `FL-NATIVE-PLUGIN-MANUAL.md`.
 4. Leidimų neklausinėti — tik sprendimų neaiškumai (vartotojo nurodymas).
