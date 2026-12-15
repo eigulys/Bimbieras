@@ -12,11 +12,16 @@
 // BIMBIERAS_DEBUG_LOG: CRT fprintf trace to %TEMP%\bimbieras_log.txt.
 // BIMBIERAS_REASSERT:  NewTick re-sends OnControllerChanged for all active Outs
 //                      every 250 ms (candidate fix for channel-rack link override).
+// E1 result (2026-12-15, user FL 2026 tests): REASSERT=1 revived the link in
+// Patcher but NOT in the channel rack (the link still shows in the target menu,
+// and re-Applying it in the link dialog restores it). No host API exists to
+// re-arm a link (SDK has FHD_KillIntCtrl only), so this stays OFF and the
+// limitation is documented (README "FL channel rack link override").
 #ifndef BIMBIERAS_DEBUG_LOG
 #define BIMBIERAS_DEBUG_LOG 0
 #endif
 #ifndef BIMBIERAS_REASSERT
-#define BIMBIERAS_REASSERT 1
+#define BIMBIERAS_REASSERT 0
 #endif
 
 namespace bimbieras {
@@ -71,7 +76,6 @@ private:
 
     // Host-queryable parameter values (updated on the mixing thread).
     std::atomic<float> paramMirror_[kNumParams] = {};
-    std::atomic<uint32_t> macroMaskMirror_ { 0 };
     std::atomic<uint64_t> outMaskMirror_ { 0 };
 
     // Internal parameter changes (fader/recall/morph/scenes) -> OnParamChanged
@@ -83,8 +87,9 @@ private:
     std::atomic<int> lastNote_ { -1 };
     std::atomic<int> lastVel_ { 0 };
 
-    // Voice slots: unique handles; note->snapshot morph is last-note-wins.
+    // Voice slots: unique handles; note->snapshot morph follows the note stack.
     std::atomic_flag voiceSlots_[kVoiceSlots] = {};
+    std::atomic<int> voiceNote_[kVoiceSlots] = {};
 
 #if BIMBIERAS_REASSERT
     float reassertTimer_ = 0.f;   // mixing thread only (NewTick)

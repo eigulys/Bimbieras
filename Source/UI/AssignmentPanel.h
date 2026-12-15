@@ -8,11 +8,12 @@
 
 namespace bimbieras {
 
-// Per-macro assignment list: point selector (A1..A60), a miniature of the
-// effective transfer curve, "..." curve editor and "x". Min/Max sliders are
-// gone — the transfer curve covers range shaping; stored min/max of legacy
-// projects still apply and are drawn into the miniature. The curve editor
-// itself lives in PluginEditor so it gets the whole window.
+// Per-macro assignments: 12 rows that are always visible (D2). Row k is
+// pre-bound to A(k+1). A row is: point selector (A1..A60), a miniature of the
+// transfer curve, "..." curve editor and the row LED (activator). There are no
+// "+"/"x" buttons and no min/max any more - the curve (including its free
+// endpoints) defines the whole range (D6). The curve editor itself lives in
+// PluginEditor so it gets the whole window.
 class AssignmentPanel : public juce::Component {
 public:
     explicit AssignmentPanel(BimbierasPlugin& plugin);
@@ -25,25 +26,24 @@ public:
 
 private:
     void sendAssignment(int k);
+    void toggleRow(int k);
     void rebuildOutItems();
-    void updateRows();
     juce::Rectangle<int> sparkRect(int k) const;
+    int rowPitch() const;
 
     BimbierasPlugin& plugin_;
     int macro_ = 0;
     State cached_;
     uint64_t lastOutMask_ = 0;
-    int lastCount_ = -1;
     std::function<void(int)> onEditCurve_;
 
     struct Row {
         juce::ComboBox out;
         juce::TextButton edit;
-        juce::TextButton remove;
+        juce::TextButton led;
     };
     Row rows_[kMaxAssignments];
     juce::Label title_;
-    juce::TextButton add_;
 };
 
 } // namespace bimbieras

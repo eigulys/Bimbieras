@@ -15,26 +15,20 @@ MacroPanel::MacroPanel(BimbierasPlugin& plugin, std::function<void(int)> onSelec
         knobs_[i].setColour(juce::Slider::thumbColourId, juce::Colour(0xffd0d0d0));
         knobs_[i].setTooltip("Macro " + juce::String(i + 1) + " - right-click to link / automate");
         knobs_[i].onContextMenu = [this, i] { plugin_.uiShowParamMenu(i); };
-        addChildComponent(knobs_[i]);
+        addAndMakeVisible(knobs_[i]);
 
         labels_[i].setButtonText("M" + juce::String(i + 1));
         labels_[i].setColour(juce::TextButton::textColourOffId, juce::Colours::lightgrey);
         labels_[i].onClick = [this, i] { if (onSelect_) onSelect_(i); };
-        addChildComponent(labels_[i]);
+        addAndMakeVisible(labels_[i]);
 
-        remove_[i].setButtonText("x");
-        remove_[i].setColour(juce::TextButton::textColourOffId, juce::Colour(0xffcc7777));
-        remove_[i].setTooltip("Remove this macro");
-        remove_[i].onClick = [this, i] { confirmRemove(i); };
-        addChildComponent(remove_[i]);
+        // LED = macro activator (D2). Round 9 theme pass paints a real lamp.
+        leds_[i].setButtonText("I");
+        leds_[i].setClickingTogglesState(false);
+        leds_[i].setTooltip("Activate / deactivate this macro (assignments and FL links are kept)");
+        leds_[i].onClick = [this, i] { toggleMacro(i); };
+        addAndMakeVisible(leds_[i]);
     }
-    add_.setButtonText("+");
-    add_.onClick = [this] {
-        Command c;
-        c.type = CmdType::AddMacro;
-        plugin_.uiCommand(c);
-    };
-    addAndMakeVisible(add_);
 }
 
 void MacroPanel::paint(juce::Graphics& g)
@@ -43,7 +37,7 @@ void MacroPanel::paint(juce::Graphics& g)
     g.fillRoundedRectangle(getLocalBounds().toFloat(), 6.0f);
 
     // Subtle cell highlight marks the macro whose assignments are shown.
-    const int pitch = (getWidth() - 16 - 34) / kMaxMacros;
+    const int pitch = (getWidth() - 16) / kMaxMacros;
     if (selected_ >= 0 && selected_ < kMaxMacros) {
         g.setColour(juce::Colour(0xff34343a));
         g.fillRoundedRectangle(static_cast<float>(8 + selected_ * pitch), 2.f,
@@ -53,15 +47,14 @@ void MacroPanel::paint(juce::Graphics& g)
 
 void MacroPanel::resized()
 {
-    const int pitch = (getWidth() - 16 - 34) / kMaxMacros;
+    const int pitch = (getWidth() - 16) / kMaxMacros;
     const int knob = juce::jmin(pitch - 12, 64);
     for (int i = 0; i < kMaxMacros; ++i) {
         const int x = 8 + i * pitch;
         knobs_[i].setBounds(x + (pitch - knob) / 2, 16, knob, knob);
         labels_[i].setBounds(x, 16 + knob + 2, pitch - 4, 18);
-        remove_[i].setBounds(x + pitch - 18, 2, 16, 16);
+        leds_[i].setBounds(x + pitch - 20, 2, 16, 16);
     }
-    add_.setBounds(8 + kMaxMacros * pitch, getHeight() / 2 - 15, 30, 30);
 }
 
 void MacroPanel::setSelected(int m)
@@ -75,20 +68,17 @@ void MacroPanel::setSelected(int m)
 
 void MacroPanel::refresh(const State& s)
 {
-    if (s.macroActive != lastMask_) {
-        lastMask_ = s.macroActive;
-        for (int i = 0; i < kMaxMacros; ++i) {
-            const bool on = (s.macroActive & (1u << i)) != 0;
-            knobs_[i].setVisible(on);
-            labels_[i].setVisible(on);
-            remove_[i].setVisible(on);
-        }
-        add_.setVisible(activeCount(s.macroActive) < kMaxMacros);
+    lastMask_ = s.macroActive;
+    for (int i = 0; i < kMaxMacros; ++i) {
+        const bool on = (s.macroActive & (1u << i)) != 0;
+        leds_[i].setToggleState(on, juce::dontSendNotification);
+        leds_[i].setColour(juce::TextButton::buttonOnColourId, on
+            ? juce::Colour(0xff9fd66b) : juce::Colour(0xff55555a));
+        // Inactive macro: greyed knob, dragging still edits the stored value.
+        knobs_[i].setAlpha(on ? 1.0f : 0.45f);
+        if (std::abs(knobs_[i].getValue() - s.macros[i]) > 1e-4)
+            knobs_[i].setValue(s.macros[i], juce::dontSendNotification);
     }
-    for (int i = 0; i < kMaxMacros; ++i)
-        if (s.macroActive & (1u << i))
-            if (std::abs(knobs_[i].getValue() - s.macros[i]) > 1e-4)
-                knobs_[i].setValue(s.macros[i], juce::dontSendNotification);
 }
 
 void MacroPanel::sliderValueChanged(juce::Slider* s)
@@ -107,20 +97,16 @@ void MacroPanel::sliderDragStarted(juce::Slider* s)
             onSelect_(i);
 }
 
-void MacroPanel::confirmRemove(int i)
+void MacroPanel::toggleMacro(int i)
 {
-    juce::AlertWindow::showOkCancelBox(
-        juce::MessageBoxIconType::WarningIcon, "Remove macro",
-        "Remove Macro " + juce::String(i + 1) + "? Its assignments will be cleared.",
-        "Remove", "Cancel", nullptr,
-        juce::ModalCallbackFunction::create([this, i](int result) {
-            if (result == 1) {
-                Command c;
-                c.type = CmdType::RemoveMacro;
-                c.a = i;
-                plugin_.uiCommand(c);
-            }
-        }));
+    const bool nowOn = (lastMask_ & (1u << i)) == 0;
+    Command c;
+    c.type = CmdType::SetMacroActive;
+    c.a = i;
+    c.x = nowOn ? 1.f : 0.f;
+    plugin_.uiCommand(c);
+    if (nowOn && onSelect_)
+        onSelect_(i);
 }
 
 } // namespace bimbieras

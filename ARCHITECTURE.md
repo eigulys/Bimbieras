@@ -1,6 +1,6 @@
 # „Bimbieras“ — architektūra
 
-**Statusas (2026-12-09):** MVP + 2a–2d + UX pataisymai implementuoti (**288 unit patikros, 0 klaidų**); pagrindinės funkcijos vartotojo patvirtintos veikiančiomis FL 2026. 2026-12-09 UI/semantikos pataisymai (žr. §7.2) laukia empirinio patikrinimo. Remiasi `GRILLING.md` 1–8 ratų sprendimais ir SDK tyrimais.
+**Statusas (2026-12-15):** MVP + 2a–2d + 7/8 rato UX pataisymai įgyvendinti; **9 rato E2 (variklio semantika + serializacija v4) įgyvendintas — 1669 unit patikros, 0 klaidų** (D2 LED aktyvatoriai, D3 freeze, D4 natų stekas, D5 Matrix instant + peržiūra be šuolio, D6 v4 be min/max, D7 laisvi kreivės galai, D9 autonominis X/Y kamuoliukas variklyje, D13 12 point'ų). E1 išvada: channel rack link praradimas = FL riba (žr. `README.md`). **Laukia:** E3 (curve editor + presetai), E4 likutis (`ValueBox`, auto valdikliai, LED grafika, Matrix click), E5 (FL metal/orange tema, logo, 760×760 aspect-snap), E6 (FL checklist + dokumentai). Pagrindinės funkcijos vartotojo patvirtintos veikiančiomis FL 2026 (8 ratas). Remiasi `GRILLING.md` 1–9 ratų sprendimais ir SDK tyrimais.
 
 **Produkto santrauka:** native FL Studio tylus controller generatorius (channel rack instrumentas / Patcher), C++17 x64, FL SDK (`TCPPFruityPlug`) + JUCE 7 tik GUI. 10 macro rankenėlių → priskyrimai (laužtinė perdavimo kreivė) → **60 internal controller assignment point (A1–A60, nuoseklus aktyvavimas)** → FL pusės link'ai į bet kuriuos taikinius. **Snapshotai (25)** = macro vektorių nuotraukos; morph varikliai (A/B scenos + faderis, natų triggeris su velocity→time, morph paviršius **dviem vaizdavimo režimais: laisvas X/Y arba 5×5 matrica**). Standby ~0% CPU (dirty-check). GPL v3.
 
@@ -108,9 +108,9 @@
   ```
 - **`Gen_Render`**: visada `Length = 0` (privalomas override — bazinis `TCPPFruityPlug::Gen_Render` tuščias ir `Length` nekeičia). Jei FL gerbia `FPF_NoProcess` — nekviečiamas; jei ne — tylus fallback (Osc3_VC precedentas).
 - **`NewTick()`** (mixing thread, prieš mixed tick): `engine.tick(dt)`; pasikeitusiems Out → `PlugHost->OnControllerChanged(HostTag, i, value * FromMIDI_Max)` (30-bit). Dirty-check: nieko nepasikeitus ir smoothing konvergavus → early return (~0% CPU).
-- **`TriggerVoice(VoiceParams, SetTag)`** (GM thread, 2b etapui): note = `60 + lround(InitLevels.Pitch / 100)` (C5 = MIDI 60; empirinis testas FL 2025); velocity = `Voice_ProcessEvent(SetTag, FPV_GetVelocity, …)` × 127; į lock-free note eilę. Voice slotai — **fiksuotas masyvas** (be `new`!), `Voice_Release`/`Voice_Kill` atlaisvina. `VoiceInfo_FromPattern` — pattern vs live.
+- **`TriggerVoice(VoiceParams, SetTag)`** (GM thread): note = `60 + lround(InitLevels.Pitch / 100)` (C5 = MIDI 60; empirinis testas FL 2026); velocity = `Voice_ProcessEvent(SetTag, FPV_GetVelocity, …)` × 127; į **MPSC note-on ring'ą** (D4). Voice slotai — **fiksuotas masyvas** (be `new`!), `voiceNote_[slot]` laiko natą, todėl `Voice_Release`/`Voice_Kill` siunčia **note-off** į `engine_.releaseNote()` (natų stekui). `VoiceInfo_FromPattern` — pattern vs live.
 - **`ProcessParam`**: `REC_InternalCtrl` filtras (feedback apsauga); `REC_FromMIDI` → 30-bit skalė; `PI_Float` → bit-cast; rašo į engine per atomics.
-- **`GetName`**: `FPN_Param` — parametrų vardai (neaktyvūs etapai → tuščias vardas, empirinis testas); `FPN_OutCtrl` — „Out N“ aktyviems, tuščias paslėptiems (R4-Q1).
+- **`GetName`**: `FPN_Param` — **visi 10 macro vardai rodomi visada** (neaktyvus macro = link'us išlaikantis, bet tylias parametras, D2); `FPN_OutCtrl` — „A%d“ aktyviems, tuščias paslėptiems (R4-Q1).
 - **`Dispatcher`**: `FPD_ShowEditor` → lazy `initialiseJuce_GUI()` (GUI thread, refcount) + `editor->addToDesktop(0, parentHWND)`; `FPD_GetParamInfo` → `PI_Float`; `FPD_SetSamplesPerTick` → engine laiko bazė; `FPD_PluginLoaded`.
 - **Host notify**: GUI/vidiniai automatizuojamų parametrų pakeitimai → `OnParamChanged(HostTag, idx, bitcast)`; neautomatizuojami → `FHD_SetDirty`; Out aktyvavimas → `FHD_NamesChanged`; Out trynimas → `FHD_KillIntCtrl` (įspėjimas UI).
 - **`SaveRestoreState(IStream, BOOL)`** (GUI thread): per `State::Persistence` (5 skyrius).
@@ -119,13 +119,14 @@
 ### 3.2 Engine — matematinis variklis
 
 - **Būsena** (POD, fiksuoti masyvai, `Capacity.h` konstantos):
-  - `macroValues[10]`, `macroCount` (MVP 4);
-  - `assignments[10][12]` = `{ outIndex, min, max, curveId }` (+2d: `points[16]`), `assignmentCount[10]`;
-  - `snapshots[32]` = `{ values[10] }` (+2c: `x, y`), `snapshotCount` (MVP 4);
-  - `outActive` (uint64 kaukė, 60 slotų; MVP 4 = A1/B1/C1/D1);
-  - morph: `{ aSlot, bSlot, fader }` (+2a scenos, +2b natų morph būsena, +2c paviršiaus žymeklis);
-  - settings: `{ smoothingMs (10), baseNote (60), velocityMode (off), morphTimeMs (100), minTimeMs (10), maxTimeMs (1000) }`.
-- **`tick(dt)`** eiga: (1) pending struktūrinių/nustatymų pakeitimų perėmimas (atomic exchange, release/acquire); (2) note įvykių / parametrų rašymų perėmimas; (3) morph progresas (`dt` iš samples-per-tick; **vidinis akumuliuotas laikas, ne song position** — atsparus pattern loop reset'ui, ModulatorX pitfall); (4) **X/Y žymeklio glide'as** (one-pole `smoothingMs`, tik morph paviršiui; kiti macro rašytojai jį nutraukia šuoliu į taikinį); (5) Out skaičiavimas **instant**: `out = clamp(Σ min + curve(macro) * (max - min))`; (6) dirty flag'ai (ε konvergencija).
+  - `macroActive` (uint32 kaukė; 10 langelių visada, starte M1+M2) + `macros[10]`;
+  - `assigns[10][12]` = `{ out, curve, pointCount, active, points[16] }` — **be min/max** (D6), `assignCount[10] == 12` (fiksuotos eilutės, D2);
+  - `snapshots[25]` = `{ values[10], x, y }`, `snapshotActive`;
+  - `outActive` (uint64 kaukė, 60 slotų; default nuoseklūs A1..A12);
+  - morph: `{ aSlot, bSlot, fader, armedScene }` + `morphX/morphY`;
+  - settings: `{ smoothingMs (10), baseNote (60), velocityMode (off), morphTimeMs (100), minTimeMs (10), maxTimeMs (1000), gridDivisions (12), gridSnap (on), morphView (0), autoMorphOn (off), autoSpeed (0.25), autoInertia (0.5), autoSpin (0) }`.
+- **Transient (ne `State` dalis) — 9 ratas:** natų stekas `noteStack_[128]` + `noteOffMask_[2]` + note-on MPSC ring'as (`noteOnRing_`, be heap/lock, D4); kamuoliuko būsena `ballX_/Y_/DirX_/DirY_` (D9); X/Y glide `morphTargetX_/Y_` (8 ratas).
+- **`tick(dt)`** eiga: (1) pending pilnos būsenos + flush perėmimas (flush/out stekas išvalomi); (2) command ring; (3) MPSC parametrų rašymai (macro / fader / morphX-Y / scene A-B; morphX-Y drag perpozicionuoja kamuoliuką); (4) X/Y žymeklio glide'as (one-pole `smoothingMs`, tik morph paviršiui; kiti macro rašytojai jį nutraukia šuoliu į taikinį); (5) note-on → steko push + `startNoteMorph`, note-off → viršutinės natos šalinimas + retrigger (tuščias stekas = pozicija laikoma, D4; Matrix = instant); (6) `tickAutoBall` (D9) — veikia tik kai `autoMorphOn`, paviršių vertina tik Free režime ir neveikiant natų morph'ui; (7) note morph progresas (smoothstep); (8) Out skaičiavimas **instant**: `out = clamp(Σ curve(macro))` tik per aktyvias eilutes/aktyvius macro; **aktyvus Out be maitinimo = freeze** (laiko paskutinę reikšmę, nesiunčia, D3); (9) dirty flag'ai + seqlock mirror.
 - **Last-writer-wins** macro reikšmėms (Q7): rankinis sukimas, automatizacija, snapshot recall, morph — visi rašo į tą patį `macroValues`; paskutinis laimi. Out indėliai **sumuojami** (R2-Q1).
 - **UI↔audio**: UI→engine — lock-free pending exchange (ModulatorX `PendingShapeData` modelis, `alignas(64)` + `atomic<bool>`); engine→UI — `atomic<float>` mirror'ai, UI skaito 30 fps. Jokių mutex audio gijoje.
 - **Be JUCE/FL include'ų** — unit testuojamas atskirai.
@@ -135,11 +136,11 @@
 - **Proporcingai keičiamas dydis** (bazė 760×600, min 700×553, max 2000×1579, fiksuotas kraštinių santykis): visas UI gyvena `content_` komponente, išdėstytame baziniame dydyje; `resized()` taiko vienodą `AffineTransform::scale(s)` (+ centravimo transliacija), todėl panelės, šriftai ir rankenėlės scale'inasi kartu, neišsitempdamos. Kitokio santykio host langas → turinys centruojamas su paraštėmis (letterbox). `FPD_WindowMinMax` (RECT min/max + POINT žingsnis 1) + `ResizableCornerComponent` kampinis gripperis; plugin-driven resize → `FHD_EditorResized`; host-driven resize → atsarginis `GetClientRect` sinchronizavimas 30 fps timer'yje.
 - **Sekcijos:** viršutinė juosta (pavadinimas + **Assignment points** spinbox + Smoothing), Macro (rankenėlės), Assignments (kairė, siaura ~210 px), Morph (dešė: A/B scenos + snapshotai + notos). **Sutraukimo nebėra** — viskas telpa baziniame dydyje.
 - **RMB kontekstinis meniu** ant automatizuojamų valdiklių → `FHD_ShowStandardParamMenu` (Link to controller / Create automation / Edit events): macro rankenėlės, AB faderis, Load A/B mygtukai, Morph X/Y (per paviršiaus RMB meniu). Taip parametrai pasiekiami tiesiogiai iš channel rack, ne tik per Patcher.
-- Macro rankenėlės: **lankas + rodyklė** (`Theme::drawRotarySlider`, be thumb burbulo), pavadinimas centruotas po rankenėle, „x“ celės kampe, pasirinkto macro celė paryškinta. Point valdymas — **skaičiaus langelis su up/down rodyklėmis + rankinis įvedimas** (`Slider::IncDecButtons`, editable) viršutinėje juostoje, nuoseklus A1..N.
-- Priskyrimų eilutė: **A# selector / kreivės miniatiūra / „...“ / „x“**. **Min/Max slideriai pašalinti** — diapazoną formuoja kreivė; legacy failų min/max vis dar taikomi engine'e ir įpiešiami miniatiūroje. **Kreivės presetų dropdown pašalintas** — forma redaguojama tik „...“ laužtinėje (vienas laisvai redaguojamas tiesinis pagrindas; seni presetai išlieka engine'e suderinamumui). Redaktorius atsidaro **per visą langą** (`PluginEditor` overlay).
+- Macro langeliai: **visi 10 visada** (be „+“/„x“, D2), kiekvieno kampinis **LED** = aktyvatorius (`SetMacroActive`; galutinė LED grafika — E4/E5), neaktyvus macro pilkšvas, bet drag'insamas; pasirinkto macro celė paryškinta. Point valdymas — **skaičiaus langelis su up/down rodyklėmis + rankinis įvedimas** (`Slider::IncDecButtons`, editable) viršutinėje juostoje, nuoseklus A1..N (default 12).
+- Priskyrimų eilutė: **A# selector / kreivės miniatiūra / „...“ / LED** — 12 fiksuotų eilučių, jokių „+“/„x“. **Min/Max pašalinti visiškai** (engine ir failuose, D6) — diapazoną ir invertavimą formuoja kreivė (galinių taškų Y laisvi, D7). **Kreivės presetų dropdown pašalintas** — forma redaguojama tik „...“ laužtinėje. Redaktorius atsidaro **per visą langą** (`PluginEditor` overlay).
 - **Plokščia tamsi tema** (`Source/UI/Theme.h`, `LookAndFeel_V4` posūkis): knobs lankas+rodyklė, linear slideriai plona track + stačiakampis thumb, mygtukai plokšti rounded rect, ComboBox/tickbox plokšti.
-- Snapshot semantika: **„+“** = naujas iš esamų macro; **„Save to...“** = pasirinkti snapshotą ir įrašyti esamas padėtis; **„Update“** = perrašyti pasirinktą; **paspaudimas ant snapshot** = pasirinkti + sklandus morph į jį (per `MorphTime`, smoothstep) arba įkrauti į armed A/B sceną. Atskiro „Load“ mygtuko nebėra.
-- Morph paviršius: **Free / Matrix** perjungimas; Matrix = fiksuota 5×5 gardelė (S1 viršuje kairėje … S25 apačioje dešinėje), laisvi x/y išlieka būsenoje; perjungus vaizdą macro perskaičiuojami tame pačiame X/Y taške.
+- Snapshot semantika: **„+“** = naujas iš esamų macro; **„Save to...“** = pasirinkti snapshotą ir įrašyti esamas padėtis; **„Update“** = perrašyti pasirinktą; **paspaudimas ant snapshot** = pasirinkti + morph į jį — **Free**: sklandus (`MorphTime`, smoothstep), **Matrix**: **instant** (D5); armed atveju — įkrauna į A/B sceną. Atskiro „Load“ mygtuko nebėra.
+- Morph paviršius: **Free / Matrix** perjungimas; Matrix = fiksuota 5×5 gardelė (S1 viršuje kairėje … S25 apačioje dešinėje), laisvi x/y išlieka būsenoje; **perjungus vaizdą macro NEPERSKAIČIUOJAMI** (D5) — paviršius perskaičiuojamas kitam žymeklio judesiui, o `evaluateSurface()` Free režime vykdomas tik peržiūrai esant 0.
 - A/B scenos: **„Load A“ / „Load B“ armed mygtukai** vietoj dropdown; paspaudus → armed, tada snapshot paspaudimas arba MIDI nata įkrauna į sceną ir mygtukas pats deaktyvuojasi; antras paspaudimas = atšaukti.
 - Anglų kalba (Q18); UI eilutės ASCII (em-dash/rodyklės pakeistos, kad nebūtų mojibake) + `/utf-8` MSVC vėliavėlė.
 
@@ -147,38 +148,41 @@
 
 | Index | Vardas | Tipas | Statusas |
 |---|---|---|---|
-| 0..9 | Macro 1..10 | float [0,1], `PI_Float` | aktyvūs pagal „+“ (MVP 1–4) |
+| 0..9 | Macro 1..10 | float [0,1], `PI_Float` | **visi 10 visada** (aktyvumas = LED kaukė `macroActive`, starte M1+M2; neaktyvus = tylias, link'ai lieka, D2) |
 | 10 | Morph X | float [0,1] | aktyvus (2c morph paviršiaus žymeklis) |
 | 11 | Morph Y | float [0,1] | aktyvus (2c) |
 | 12 | AB Fader | float [0,1] | aktyvus |
 | 13 | Scene A Load | float, reikšmė 1..25 = lizdas+1 | aktyvus (2a) |
 | 14 | Scene B Load | float, reikšmė 1..25 = lizdas+1 | aktyvus (2a) |
 
-`NumParams = 15` (indeksai stabilūs per etapus). `Scene A/B Load` — apvalinama iki artimiausio sveiko; neegzistuojantis lizdas ignoruojamas; keitimas pagal R2-Q6 taisyklę (neaktyvi scena = svoris 0). Point vardai: **`A1..A60`** (nuoseklus numeris, slotas i → „A i+1“; tie patys vardai FL `FPN_OutCtrl` pusėje); paslėpti slotai — tuščiais vardais. Aktyvavimas nuoseklus per `SetOutCount` (A1..N), default mapping Macro i → A i+1.
+`NumParams = 15` (indeksai stabilūs per etapus). `Scene A/B Load` — apvalinama iki artimiausio sveiko; neegzistuojantis lizdas ignoruojamas; keitimas pagal R2-Q6 taisyklę (neaktyvi scena = svoris 0). Point vardai: **`A1..A60`** (nuoseklus numeris, slotas i → „A i+1“; tie patys vardai FL `FPN_OutCtrl` pusėje); paslėpti slotai — tuščiais vardais. Aktyvavimas nuoseklus per `SetOutCount` (A1..N, **default 12**); priskyrimų eilučių default — **eilutė k → A(k+1)** su išjungtu LED (D2).
 
-## 5. Serializacijos schema (v3, įgyvendinta)
+## 5. Serializacijos schema (v4, įgyvendinta 2026-12-15)
+
+**v4 taisyklė (D6):** `treeToState` priima **tik `version == 4`**. v1–v3 ir bet kokia nežinoma versija atmetami — `SaveRestoreState` load tuomet nieko nekeičia ir instancija lieka **default būsenoje**. Migracijų nėra (min/max bei dinaminis eilučių skaičius nebeegzistuoja).
 
 `SaveRestoreState` → `ValueTree` → `MemoryOutputStream` → `IStream` (ModulatorX modelis + SDK docs patarimas dėl bloko ilgio):
 
 ```
 [int32 blockSize][ValueTree bytes]
 Root "Bimbieras":
-  properties: version=3
+  properties: version=4
   children:
     "Macros"      { activeMask, values[10] }
-    "Assignments" { per-macro: count, per-assign: out, min, max, curve, pc, pts[2*pc] }
+    "Assignments" { per-macro: count (=12), per-row: out, active, curve, pc, pts[2*pc] }  # be min/max
     "Snapshots"   { activeMask, per-snapshot: values[10], x, y }
-    "Outs"        { activeMask (int64 — 60 slotų) }
+    "Outs"        { activeMask (int64 — 60 slotų; default A1..A12) }
     "Morph"       { aSlot, bSlot, fader, morphX, morphY }
     "Settings"    { smoothingMs, baseNote, velocityMode, morphTimeMs, minTimeMs, maxTimeMs,
-                    gridDivisions, gridSnap, morphView }
+                    gridDivisions, gridSnap, morphView,
+                    autoMorphOn, autoSpeed, autoInertia, autoSpin }
 ```
 
 - Versijos antraštė + bloko ilgis: nežinomos versijos bloką galima praleisti (forward compat).
-- **v1/v2 kraunasi**: trūkstami laukai → default'ai (`morphView` = 0/free; grid 12/ON; snapshot pozicijos — default ratu).
-- **v3 migracija:** snapshot kaukė apkerpama iki 25 bitų (seni 26–32 prarandami); v1/v2 Out grupių kaukė normalizuojama į nuoseklų prefiksą 1..N pagal aktyvių kiekį (slotų indeksai pasislenka — seni FL link'ai ir taip nutrūksta, nes Out vardai pasikeitė iš A1–J6 į Out 1–60). Priskyrimai į neaktyvius Out atmetami. v3 kaukės laikomos patikimomis (nenormalizuojamos).
-- `armedScene` — transient (UI būsena), nserializuojama (load → -1).
+- `assignCount` rašomas, bet kraunant visada atstatomas į `kMaxAssignments = 12` (fiksuotos eilutės, D2).
+- `armedScene`, natų stekas (D4) ir autonominis kamuoliukas (D9) — transient, nserializuojami.
 - Konversijos POD↔ValueTree tik `State/` sluoksnyje (GUI thread); engine lieka be JUCE.
+- **Istorija:** v3 (2026-12-08–12-14) turėjo `min`/`max` eilutėse, dinaminį `assignCount`, be auto laukų, ir migravo v1/v2 (snapshotų kaukė apkerpama iki 25, out kaukė normalizuojama į nuoseklų prefiksą).
 
 ## 6. MVP apimtis ir checklist
 

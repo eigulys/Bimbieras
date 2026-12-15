@@ -28,7 +28,8 @@ public:
     void setMorphXInput(float v);            // 2c surface cursor
     void setMorphYInput(float v);
     void setSceneInput(bool isA, int slot);  // 2a scene load (R2-Q6 rule in tick)
-    void triggerNote(int note, int vel127);  // 2b, last-note-wins single slot
+    void triggerNote(int note, int vel127);  // 2b, note stack push (D4)
+    void releaseNote(int note);              // 2b/D4: note-off -> retriggers newest remaining note
     bool pushCommand(const Command& c);      // false if the ring is full
     void requestFullState(const State& s);   // SaveRestoreState load
     void requestFlush();                     // FPD_Flush: break smoothing continuity
@@ -59,6 +60,12 @@ private:
     void recompute();
     void publishMirror();
 
+    // Note stack (D4) + per-note morph start. Mixing thread only.
+    void pushNoteStack(int note, int vel);
+    bool removeNoteStack(int note);   // true if the newest entry was dropped
+    void startNoteMorph(int note, int vel);
+    void tickAutoBall(float dt);
+
     State state_;
     float outVals_[kMaxOuts] = {};
     intptr_t lastSent_[kMaxOuts] = {};
@@ -79,6 +86,12 @@ private:
     float noteMorphElapsed_ = 0.f;
     float noteMorphDuration_ = 0.f;
 
+    // Note stack (D4): newest held note on top; note-off retriggers it, an
+    // empty stack holds the current macro position. Mixing thread only.
+    struct NoteEntry { int note = 0; int vel = 0; };
+    NoteEntry noteStack_[kMaxNoteStack] = {};
+    int       noteStackSize_ = 0;
+
     std::atomic<uint64_t> outChangedMask_ { 0 };
     std::atomic<uint32_t> internalMacroMask_ { 0 };
 
@@ -92,8 +105,17 @@ private:
     std::atomic<int>      sceneBInput_ { -1 };
     std::atomic<uint32_t> inputMask_ { 0 };
 
-    // Note event: packed (note + 1000) | (vel << 32); 0 = none. Last-note-wins.
-    std::atomic<uint64_t> noteEvent_ { 0 };
+    // Note events: MPSC ring of packed (note + 1000) | (vel << 32), 0 = empty
+    // (the packed value is never 0 because note + 1000 >= 1000); note-offs are
+    // a 128-bit set so no slot allocation or locking is needed on the GM path.
+    std::atomic<uint64_t> noteOnRing_[kNoteRingSize] = {};
+    std::atomic<uint32_t> noteOnWrite_ { 0 };
+    std::atomic<uint32_t> noteOnRead_ { 0 };
+    std::atomic<uint64_t> noteOffMask_[2] = {};
+
+    // Autonomous X/Y cursor (D9): transient physics, driven from tick().
+    float ballX_ = 0.5f, ballY_ = 0.5f;
+    float ballDirX_ = 1.f, ballDirY_ = 0.f;
 
     // SPSC command ring (GUI -> audio)
     Command ring_[kCommandRingSize];

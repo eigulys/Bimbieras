@@ -13,9 +13,12 @@ constexpr int kMaxCurvePoints = 16;   // stage 2d breakpoint curves
 
 constexpr float kMaxSmoothingMs = 3000.f;
 
-constexpr int kInitialMacros    = 4;
 constexpr int kInitialSnapshots = 4;
-constexpr int kInitialOuts      = 4;
+constexpr int kInitialOuts      = 12;  // round 9 (D13): A1..A12 pre-assigned rows
+
+// Note stack (D4): last-active-note. Polyphony is capped, never allocated.
+constexpr int kMaxNoteStack  = 128;
+constexpr int kNoteRingSize  = 64;    // power of two, MPSC note-on ring
 
 constexpr int kNumParams = 15;        // 10 macro + Morph X/Y + AB Fader + Scene A/B Load
 

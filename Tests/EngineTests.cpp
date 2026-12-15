@@ -1,4 +1,6 @@
 // Bimbieras engine unit tests — no FL Studio, no GUI (Q17).
+// Round 9 (PLAN.md E2): 12 fixed assignment rows with LED masks, freeze
+// semantics, note stack, matrix instant recall, autonomous cursor, v4 state.
 #include "Engine/Engine.h"
 #include "Engine/Curve.h"
 #include "State/Persistence.h"
@@ -31,21 +33,54 @@ static void setSmoothing(Engine& e, float ms)
     e.tick(0.001f);
 }
 
+// Row k of macro m bound to out `row` (default A1..A12) and switched on (D2).
+static void bindRow(Engine& e, int m, int k, int out, bool on = true)
+{
+    Command c = cmd(CmdType::SetAssignment);
+    c.a = m; c.b = k; c.out = out;
+    CHECK(e.pushCommand(c));
+    Command d = cmd(CmdType::SetAssignActive);
+    d.a = m; d.b = k; d.x = on ? 1.f : 0.f;
+    CHECK(e.pushCommand(d));
+    e.tick(0.001f);
+}
+
+static void setMacroActive(Engine& e, int m, bool on)
+{
+    Command c = cmd(CmdType::SetMacroActive);
+    c.a = m; c.x = on ? 1.f : 0.f;
+    CHECK(e.pushCommand(c));
+    e.tick(0.001f);
+}
+
+static void setSettings(Engine& e, const Settings& s)
+{
+    Command c = cmd(CmdType::SetSettings);
+    c.settings = s;
+    CHECK(e.pushCommand(c));
+    e.tick(0.001f);
+}
+
 static void testDefaultState()
 {
     Engine e;
     e.init(makeDefaultState());
     State s; float outs[kMaxOuts];
     CHECK(e.readMirror(s, outs));
-    CHECK(activeCount(s.macroActive) == kInitialMacros);
+    CHECK(s.macroActive == 0b11u);                   // M1 + M2 (D2)
     CHECK(activeCount(s.snapshotActive) == kInitialSnapshots);
-    CHECK(activeCount(s.outActive) == kInitialOuts);
-    for (int i = 0; i < kInitialMacros; ++i) {
-        CHECK(s.assignCount[i] == 1);
-        CHECK(s.assigns[i][0].out == i);          // Macro i -> Out i+1
-        CHECK(s.outActive & (1ull << i));
+    CHECK(activeCount(s.outActive) == kInitialOuts); // A1..A12 (D13)
+    CHECK(s.outActive == lowMask<uint64_t>(kInitialOuts));
+    for (int m = 0; m < kMaxMacros; ++m) {
+        CHECK(s.assignCount[m] == kMaxAssignments);  // 12 always-visible rows
+        for (int k = 0; k < kMaxAssignments; ++k) {
+            CHECK(s.assigns[m][k].out == k);         // row k -> A(k+1)
+            CHECK(!s.assigns[m][k].active);          // all inactive at start
+        }
     }
-    CHECK(s.outActive == lowMask<uint64_t>(kInitialOuts));   // sequential prefix
+    // Nothing is fed: every out stays silent at 0 (no 0-sends, D3).
+    for (int i = 0; i < kInitialOuts; ++i)
+        CHECK(approx(outs[i], 0.f));
     // initial snapshots identical (R3-Q5)
     for (int i = 1; i < kInitialSnapshots; ++i)
         for (int m = 0; m < kMaxMacros; ++m)
@@ -58,45 +93,95 @@ static void testMappingSumClamp()
     e.init(makeDefaultState());
     setSmoothing(e, 0.f);
 
-    // macro 0 -> out 0 max 0.5; macro 1 -> out 0 max 0.5: sum = 1.0
-    Command c = cmd(CmdType::SetAssignment);
-    c.a = 0; c.b = 0; c.out = 0; c.x = 0.f; c.y = 0.5f; c.curve = CurveLinear;
-    CHECK(e.pushCommand(c));
-    c = cmd(CmdType::SetAssignment);
-    c.a = 1; c.b = 0; c.out = 0; c.x = 0.f; c.y = 0.5f; c.curve = CurveLinear;
-    CHECK(e.pushCommand(c));
-    e.setMacroInput(0, 1.f);
-    e.setMacroInput(1, 1.f);
+    // macro 0 row 0 -> out 0, macro 1 row 0 -> out 0: curve sums, clamped.
+    bindRow(e, 0, 0, 0);
+    bindRow(e, 1, 0, 0);
+    e.setMacroInput(0, 0.5f);
+    e.setMacroInput(1, 0.5f);
     e.tick(0.001f);
     State s; float outs[kMaxOuts];
     e.readMirror(s, outs);
     CHECK(approx(outs[0], 1.0f));   // 0.5 + 0.5
 
-    // both full range -> 2.0 clamped to 1.0
-    c = cmd(CmdType::SetAssignment);
-    c.a = 0; c.b = 0; c.out = 0; c.x = 0.f; c.y = 1.f; c.curve = CurveLinear;
-    CHECK(e.pushCommand(c));
-    c = cmd(CmdType::SetAssignment);
-    c.a = 1; c.b = 0; c.out = 0; c.x = 0.f; c.y = 1.f; c.curve = CurveLinear;
-    CHECK(e.pushCommand(c));
+    e.setMacroInput(0, 1.f);
+    e.setMacroInput(1, 1.f);
     e.tick(0.001f);
     e.readMirror(s, outs);
-    CHECK(approx(outs[0], 1.0f));
+    CHECK(approx(outs[0], 1.0f));   // 2.0 clamped
+
+    // Only active macros feed an out (D2).
+    setMacroActive(e, 1, false);
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(approx(outs[0], 1.0f));   // macro 0 alone
+    CHECK(outs[1] == 0.f);          // untouched out stays silent
 }
 
-static void testInvertedRange()
+// D6/D7: the curve endpoints carry the range - an inverted curve (Y 1 -> 0)
+// replaces the old min/max inversion.
+static void testInvertedCurve()
 {
     Engine e;
     e.init(makeDefaultState());
     setSmoothing(e, 0.f);
-    Command c = cmd(CmdType::SetAssignment);
-    c.a = 0; c.b = 0; c.out = 0; c.x = 1.f; c.y = 0.f; c.curve = CurveLinear;
+    bindRow(e, 0, 0, 0);
+
+    Command c = cmd(CmdType::SetCurvePoints);
+    c.a = 0; c.b = 0; c.ptCount = 2;
+    c.pts[0] = { 0.f, 1.f };
+    c.pts[1] = { 1.f, 0.f };
     CHECK(e.pushCommand(c));
     e.setMacroInput(0, 0.25f);
     e.tick(0.001f);
     State s; float outs[kMaxOuts];
     e.readMirror(s, outs);
     CHECK(approx(outs[0], 0.75f));
+
+    const CurvePoint pts[2] = { { 0.f, 1.f }, { 1.f, 0.f } };
+    CHECK(approx(applyCurvePoints(pts, 2, 0.f), 1.f));
+    CHECK(approx(applyCurvePoints(pts, 2, 1.f), 0.f));
+}
+
+// D3: deactivating the only feeding row freezes the point on its last value.
+static void testFreezeSemantics()
+{
+    Engine e;
+    e.init(makeDefaultState());
+    setSmoothing(e, 0.f);
+    bindRow(e, 0, 0, 3);
+
+    e.setMacroInput(0, 0.6f);
+    e.tick(0.001f);
+    State s; float outs[kMaxOuts];
+    e.readMirror(s, outs);
+    CHECK(approx(outs[3], 0.6f));
+    CHECK((e.takeOutChangedMask() & (1ull << 3)) != 0);
+
+    bindRow(e, 0, 0, 3, false);   // LED off
+    e.setMacroInput(0, 0.1f);      // macro moves, but the row is dead
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(approx(outs[3], 0.6f));  // frozen, not 0
+    CHECK(e.takeOutChangedMask() == 0);
+
+    // Second row still feeding the same point keeps it live.
+    bindRow(e, 1, 3, 3);
+    e.setMacroInput(1, 0.2f);
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(approx(outs[3], 0.2f));
+
+    // Switching the first row back on applies the current computed value.
+    bindRow(e, 0, 0, 3, true);
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(approx(outs[3], 0.3f));   // 0.1 + 0.2
+
+    // A macro switched off freezes its outs too (D2 + D3).
+    setMacroActive(e, 1, false);
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(approx(outs[3], 0.1f));   // only macro 0 feeds now
 }
 
 static void testCurves()
@@ -177,7 +262,7 @@ static void testFader()
 
     e.setFaderInput(0.5f);
     e.tick(0.001f);
-    for (int m = 0; m < kInitialMacros; ++m)
+    for (int m = 0; m < kMaxMacros; ++m)
         CHECK(approx(e.macroValue(m), 0.5f));
     e.setFaderInput(1.f);
     e.tick(0.001f);
@@ -242,7 +327,8 @@ static void testScenes()
     CHECK(e.sceneB() == 2);
 }
 
-// 2b: note-triggered morph, smoothstep, retrigger, velocity->time.
+// 2b + D4: note stack - newest note drives the morph, note-off retriggers the
+// newest remaining note, an empty stack holds the position.
 static void testNoteMorph()
 {
     Engine e;
@@ -259,7 +345,7 @@ static void testNoteMorph()
     e.tick(0.05f);
     CHECK(approx(e.macroValue(0), 1.f));
 
-    // retrigger mid-morph starts from current values (last-note-wins)
+    // retrigger mid-morph starts from current values (newest note wins)
     e.triggerNote(60, 100);                 // slot 0 = all 0
     e.tick(0.05f);
     CHECK(approx(e.macroValue(0), 0.5f));
@@ -277,12 +363,11 @@ static void testNoteMorph()
     CHECK(approx(e.macroValue(0), 0.f));
 
     // velocity mode: 10 ms @ vel 127
-    Command c = cmd(CmdType::SetSettings);
-    c.settings.velocityMode = true;
-    c.settings.minTimeMs = 10.f;
-    c.settings.maxTimeMs = 1000.f;
-    CHECK(e.pushCommand(c));
-    e.tick(0.001f);
+    Settings st2 = st.settings;
+    st2.velocityMode = true;
+    st2.minTimeMs = 10.f;
+    st2.maxTimeMs = 1000.f;
+    setSettings(e, st2);
     e.triggerNote(62, 127);
     e.tick(0.011f);
     CHECK(approx(e.macroValue(0), 1.f));
@@ -292,6 +377,62 @@ static void testNoteMorph()
     e.tick(0.5f);
     CHECK(approx(e.macroValue(0), 0.5f));
     e.tick(0.5f);
+    CHECK(approx(e.macroValue(0), 0.f));
+}
+
+static void testNoteStack()
+{
+    Engine e;
+    State st = makeDefaultState();
+    for (int m = 0; m < kMaxMacros; ++m) {
+        st.snapshots[0].values[m] = 1.f;   // note 60 (long)
+        st.snapshots[1].values[m] = 0.f;   // note 61 (quick)
+    }
+    st.settings.smoothingMs = 0.f;    // set BEFORE init: setSmoothing() would reset the rest
+    st.settings.velocityMode = true;
+    st.settings.minTimeMs = 10.f;
+    st.settings.maxTimeMs = 1000.f;
+    e.init(st);
+
+    // long low-velocity note: 1000 ms morph to 1
+    e.triggerNote(60, 1);
+    for (int i = 0; i < 1100; ++i) e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), 1.f));
+
+    // quick high-velocity note on top: 10 ms morph to 0
+    e.triggerNote(61, 127);
+    e.tick(0.02f);
+    CHECK(approx(e.macroValue(0), 0.f));
+
+    // releasing the newest note retriggers the previous one with ITS velocity
+    e.releaseNote(61);
+    e.tick(0.5f);
+    CHECK(approx(e.macroValue(0), 0.5f));   // mid 1000 ms morph
+    e.tick(0.6f);
+    CHECK(approx(e.macroValue(0), 1.f));
+
+    // releasing the last note holds the current position (D4)
+    e.releaseNote(60);
+    for (int i = 0; i < 10; ++i) e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), 1.f));
+
+    // chord: a non-newest note-off must not disturb the active morph target
+    e.triggerNote(60, 127);   // newest = 60 (target 1)
+    e.tick(0.02f);
+    CHECK(approx(e.macroValue(0), 1.f));
+    e.triggerNote(61, 127);   // newest = 61 (target 0)
+    e.tick(0.02f);
+    CHECK(approx(e.macroValue(0), 0.f));
+    e.releaseNote(60);        // older note released -> stays on 61
+    for (int i = 0; i < 50; ++i) e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), 0.f));
+    e.releaseNote(61);
+    for (int i = 0; i < 50; ++i) e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), 0.f));   // empty stack holds
+
+    // a note-off for a note that was never held is a no-op
+    e.releaseNote(70);
+    e.tick(0.001f);
     CHECK(approx(e.macroValue(0), 0.f));
 }
 
@@ -357,12 +498,13 @@ static void testMorphSurface()
     CHECK(approx(e.macroValue(0), 0.f));
 }
 
-// 2d: editable breakpoint curves through the engine.
+// 2d + D7: editable breakpoints, endpoints keep their Y (X stays 0 / 1).
 static void testCurvePoints()
 {
     Engine e;
     e.init(makeDefaultState());
     setSmoothing(e, 0.f);
+    bindRow(e, 0, 0, 0);
 
     Command c = cmd(CmdType::SetCurvePoints);
     c.a = 0; c.b = 0;
@@ -378,52 +520,75 @@ static void testCurvePoints()
     CHECK(approx(outs[0], 0.75f));
     CHECK(s.assigns[0][0].curve == CurveCustom);
 
-    // unsorted interior points get sorted, endpoints enforced
+    // unsorted interior points get sorted; endpoint X is forced, Y is free
     c = cmd(CmdType::SetCurvePoints);
     c.a = 0; c.b = 0;
     c.ptCount = 4;
-    c.pts[0] = { 0.2f, 0.9f };   // bad endpoint -> forced to (0,0)
+    c.pts[0] = { 0.2f, 0.9f };   // X forced to 0, Y kept
     c.pts[1] = { 0.7f, 0.2f };
     c.pts[2] = { 0.3f, 0.4f };
-    c.pts[3] = { 0.9f, 0.1f };   // bad endpoint -> forced to (1,1)
+    c.pts[3] = { 0.9f, 0.1f };   // X forced to 1, Y kept
     CHECK(e.pushCommand(c));
     e.tick(0.001f);
     e.readMirror(s, outs);
     CHECK(s.assigns[0][0].pointCount == 4);
     CHECK(approx(s.assigns[0][0].points[0].x, 0.f));
+    CHECK(approx(s.assigns[0][0].points[0].y, 0.9f));
     CHECK(approx(s.assigns[0][0].points[1].x, 0.3f));
     CHECK(approx(s.assigns[0][0].points[2].x, 0.7f));
     CHECK(approx(s.assigns[0][0].points[3].x, 1.f));
+    CHECK(approx(s.assigns[0][0].points[3].y, 0.1f));
 
-    // switching preset regenerates (drops points)
-    c = cmd(CmdType::SetAssignment);
-    c.a = 0; c.b = 0; c.out = 0; c.x = 0.f; c.y = 1.f; c.curve = CurveExp;
+    // the stored endpoint Y is what the transfer actually produces
+    c = cmd(CmdType::SetCurvePoints);
+    c.a = 0; c.b = 0;
+    c.ptCount = 2;
+    c.pts[0] = { 0.f, 0.4f };
+    c.pts[1] = { 1.f, 0.8f };
     CHECK(e.pushCommand(c));
+    e.setMacroInput(0, 0.f);
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(approx(outs[0], 0.4f));
+    e.setMacroInput(0, 1.f);
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(approx(outs[0], 0.8f));
+
+    // a preset switch regenerates the curve (drops the breakpoints)
+    c = cmd(CmdType::SetAssignment);
+    c.a = 0; c.b = 0; c.out = 0; c.curve = CurveExp;
+    CHECK(e.pushCommand(c));
+    e.setMacroInput(0, 0.5f);
     e.tick(0.001f);
     e.readMirror(s, outs);
     CHECK(s.assigns[0][0].pointCount == 0);
     CHECK(approx(outs[0], 0.25f));   // exp(0.5)
 
-    // min/max edits keep custom points
+    // changing the target point keeps the edited curve and the LED
     c = cmd(CmdType::SetCurvePoints);
     c.a = 0; c.b = 0;
-    c.ptCount = 2;
+    c.ptCount = 3;
     c.pts[0] = { 0.f, 0.f };
-    c.pts[1] = { 1.f, 1.f };
+    c.pts[1] = { 0.4f, 0.6f };
+    c.pts[2] = { 1.f, 1.f };
     CHECK(e.pushCommand(c));
     c = cmd(CmdType::SetAssignment);
-    c.a = 0; c.b = 0; c.out = 0; c.x = 0.f; c.y = 0.5f; c.curve = CurveCustom;
+    c.a = 0; c.b = 0; c.out = 5; c.curve = CurveCustom;
     CHECK(e.pushCommand(c));
+    e.setMacroInput(0, 0.5f);
     e.tick(0.001f);
     e.readMirror(s, outs);
-    CHECK(s.assigns[0][0].pointCount == 2);
-    CHECK(approx(outs[0], 0.25f));   // 0.5 * 0.5
+    CHECK(s.assigns[0][0].pointCount == 3);
+    CHECK(s.assigns[0][0].active);
+    CHECK(approx(outs[5], 0.6f + (1.f - 0.6f) * ((0.5f - 0.4f) / 0.6f)));
 }
 
 // Deterministic morph surface: S0=(0,1) macro0=1, S1=(1,1) macro0=0,
-// S2/S3 at the bottom corners with macro0=0. Out 0 follows macro 0 linearly.
+// S2/S3 at the bottom corners with macro0=0. Macro 0 feeds A1.
 static void setupSquareSurface(Engine& e)
 {
+    bindRow(e, 0, 0, 0);
     e.setMacroInput(0, 1.f);
     e.tick(0.001f);
     Command c = cmd(CmdType::CaptureSnapshot);
@@ -507,7 +672,7 @@ static void testSmoothing3s()
 }
 
 // Smoothing belongs to the X/Y cursor only: macro knobs, the A/B fader and
-// snapshot recall stay real-time and take over from an running glide.
+// snapshot recall stay real-time and take over from a running glide.
 static void testRealtimeMacroFaderRecall()
 {
     Engine e;
@@ -550,8 +715,6 @@ static void testCapacities()
 {
     Engine e;
     e.init(makeDefaultState());
-    for (int i = 0; i < 20; ++i)
-        e.pushCommand(cmd(CmdType::AddMacro));
     for (int i = 0; i < 60; ++i)
         e.pushCommand(cmd(CmdType::AddSnapshot));
     for (int i = 0; i < 80; ++i)
@@ -559,50 +722,70 @@ static void testCapacities()
     e.tick(0.001f);
     State s; float outs[kMaxOuts];
     e.readMirror(s, outs);
-    CHECK(activeCount(s.macroActive) == kMaxMacros);
+    CHECK(activeCount(s.macroActive) == 2);          // fixed 10 cells, 2 active (D2)
     CHECK(activeCount(s.snapshotActive) == kMaxSnapshots);
     CHECK(activeCount(s.outActive) == kMaxOuts);
     CHECK(kMaxOuts == 60);
     CHECK(kMaxSnapshots == 25);
+    CHECK(kMaxAssignments == 12);
 
-    // assignments cap at 12 for macro 0
-    for (int i = 0; i < 20; ++i) {
-        Command c = cmd(CmdType::AddAssignment);
-        c.a = 0;
-        e.pushCommand(c);
-    }
+    // every macro owns exactly 12 rows; out-of-range rows are refused
+    for (int m = 0; m < kMaxMacros; ++m)
+        CHECK(s.assignCount[m] == kMaxAssignments);
+    Command c = cmd(CmdType::SetAssignment);
+    c.a = 0; c.b = kMaxAssignments; c.out = 0;
+    CHECK(e.pushCommand(c));
+    c = cmd(CmdType::SetAssignActive);
+    c.a = 0; c.b = kMaxAssignments; c.x = 1.f;
+    CHECK(e.pushCommand(c));
     e.tick(0.001f);
     e.readMirror(s, outs);
     CHECK(s.assignCount[0] == kMaxAssignments);
+
+    // macro slots beyond 10 do not exist
+    Command big = cmd(CmdType::SetMacroActive);
+    big.a = kMaxMacros; big.x = 1.f;
+    CHECK(e.pushCommand(big));
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(activeCount(s.macroActive) == 2);
 }
 
-static void testRemovalClears()
+// D2: deactivating a macro keeps assignments; removing a point orphans its
+// rows (LED off + back to A1) but never deletes them or their curves.
+static void testRemovalKeepsRows()
 {
     Engine e;
     e.init(makeDefaultState());
-    // macro 1 assignment -> out 0 (shared)
-    Command c = cmd(CmdType::SetAssignment);
-    c.a = 1; c.b = 0; c.out = 0; c.x = 0.f; c.y = 1.f; c.curve = CurveLinear;
+    setSmoothing(e, 0.f);
+    bindRow(e, 1, 0, 0);          // macro 1 row 0 -> A1 (shared with macro 0)
+    bindRow(e, 0, 0, 0);
+
+    Command c = cmd(CmdType::SetCurvePoints);
+    c.a = 0; c.b = 0; c.ptCount = 3;
+    c.pts[0] = { 0.f, 0.f };
+    c.pts[1] = { 0.5f, 0.25f };
+    c.pts[2] = { 1.f, 1.f };
     CHECK(e.pushCommand(c));
     e.tick(0.001f);
 
-    c = cmd(CmdType::RemoveOut);
-    c.a = 0;
-    CHECK(e.pushCommand(c));
-    e.tick(0.001f);
+    setMacroActive(e, 2, true);   // was already inactive -> now on
+    setMacroActive(e, 2, false);  // and off again
     State s; float outs[kMaxOuts];
     e.readMirror(s, outs);
-    CHECK((s.outActive & 1ull) == 0);
-    CHECK(s.assignCount[0] == 0);
-    CHECK(s.assignCount[1] == 0);   // assignments targeting removed out cleared
+    CHECK(s.assignCount[2] == kMaxAssignments);   // rows kept (D2)
 
-    c = cmd(CmdType::RemoveMacro);
-    c.a = 2;
-    CHECK(e.pushCommand(c));
+    Command r = cmd(CmdType::RemoveOut);
+    r.a = 0;
+    CHECK(e.pushCommand(r));
     e.tick(0.001f);
     e.readMirror(s, outs);
-    CHECK((s.macroActive & (1u << 2)) == 0);
-    CHECK(s.assignCount[2] == 0);
+    CHECK((s.outActive & 1ull) == 0);
+    CHECK(s.assignCount[0] == kMaxAssignments);   // rows kept
+    CHECK(!s.assigns[0][0].active);               // LED cleared
+    CHECK(s.assigns[0][0].out == 0);              // falls back to A1
+    CHECK(s.assigns[0][0].pointCount == 3);       // curve kept (D2)
+    CHECK(!s.assigns[1][0].active);
 }
 
 static void testOutReveal()
@@ -613,9 +796,7 @@ static void testOutReveal()
     Command c = cmd(CmdType::AddOut);
     c.a = 7;   // reveal exact slot
     CHECK(e.pushCommand(c));
-    c = cmd(CmdType::SetAssignment);
-    c.a = 0; c.b = 0; c.out = 7; c.x = 0.f; c.y = 1.f; c.curve = CurveLinear;
-    CHECK(e.pushCommand(c));
+    bindRow(e, 0, 0, 7);
     e.setMacroInput(0, 0.7f);
     e.tick(0.001f);
     State s; float outs[kMaxOuts];
@@ -632,11 +813,9 @@ static void testOut60()
     e.init(makeDefaultState());
     setSmoothing(e, 0.f);
     Command c = cmd(CmdType::AddOut);
-    c.a = 59;   // J6
+    c.a = 59;
     CHECK(e.pushCommand(c));
-    c = cmd(CmdType::SetAssignment);
-    c.a = 0; c.b = 0; c.out = 59; c.x = 0.f; c.y = 1.f; c.curve = CurveLinear;
-    CHECK(e.pushCommand(c));
+    bindRow(e, 0, 11, 59);   // last row -> A60
     e.setMacroInput(0, 0.7f);
     e.tick(0.001f);
     State s; float outs[kMaxOuts];
@@ -652,96 +831,11 @@ static void testOut60()
     e.tick(0.001f);
     e.readMirror(s, outs);
     CHECK((s.outActive & (1ull << 59)) == 0);
-    CHECK(s.assignCount[0] == 0);
+    CHECK(!s.assigns[0][11].active);
+    CHECK(s.assigns[0][11].out == 0);
 }
 
-static void testSerialization()
-{
-    Engine e;
-    e.init(makeDefaultState());
-    setSmoothing(e, 25.f);
-    e.setMacroInput(0, 0.42f);
-    e.pushCommand(cmd(CmdType::AddSnapshot));
-    Command c = cmd(CmdType::SetAssignment);
-    c.a = 0; c.b = 0; c.out = 2; c.x = 0.2f; c.y = 0.9f; c.curve = CurveSCurve;
-    e.pushCommand(c);
-    c = cmd(CmdType::AddOut);
-    c.a = 59;
-    e.pushCommand(c);
-    c = cmd(CmdType::SetSnapshotPos);
-    c.a = 0; c.x = 0.1f; c.y = 0.9f;
-    e.pushCommand(c);
-    c = cmd(CmdType::SetCurvePoints);
-    c.a = 0; c.b = 0; c.ptCount = 3;
-    c.pts[0] = { 0.f, 0.f };
-    c.pts[1] = { 0.4f, 0.6f };
-    c.pts[2] = { 1.f, 1.f };
-    e.pushCommand(c);
-    e.tick(0.001f);
-
-    State s; float outs[kMaxOuts];
-    CHECK(e.readMirror(s, outs));
-    const auto tree = persistence::stateToTree(s);
-    State loaded;
-    CHECK(persistence::treeToState(tree, loaded));
-    CHECK(loaded.macroActive == s.macroActive);
-    CHECK(loaded.snapshotActive == s.snapshotActive);
-    CHECK(loaded.outActive == s.outActive);
-    CHECK(loaded.outActive & (1ull << 59));
-    CHECK(approx(loaded.macros[0], s.macros[0]));
-    CHECK(approx(loaded.settings.smoothingMs, 25.f));
-    CHECK(loaded.assignCount[0] == s.assignCount[0]);
-    CHECK(loaded.assigns[0][0].out == 2);
-    CHECK(loaded.assigns[0][0].curve == CurveCustom);
-    CHECK(loaded.assigns[0][0].pointCount == 3);
-    CHECK(approx(loaded.assigns[0][0].points[1].x, 0.4f));
-    CHECK(approx(loaded.assigns[0][0].points[1].y, 0.6f));
-    CHECK(approx(loaded.assigns[0][0].min, 0.2f));
-    CHECK(approx(loaded.assigns[0][0].max, 0.9f));
-    CHECK(approx(loaded.snapshots[4].values[0], s.snapshots[4].values[0]));
-    CHECK(approx(loaded.snapshots[0].x, 0.1f));
-    CHECK(approx(loaded.snapshots[0].y, 0.9f));
-    CHECK(loaded.settings.gridDivisions == 12);
-    CHECK(loaded.settings.gridSnap == true);
-    CHECK(approx(loaded.morphX, s.morphX));
-    CHECK(approx(loaded.morphY, s.morphY));
-
-    // unknown version refused, defaults kept
-    auto bad = tree;
-    bad.setProperty("version", 99, nullptr);
-    State untouched = makeDefaultState();
-    CHECK(!persistence::treeToState(bad, untouched));
-
-    // v1 (MVP) state loads with defaults for the new fields
-    juce::ValueTree v1("Bimbieras");
-    v1.setProperty("version", 1, nullptr);
-    juce::ValueTree macros("Macros");
-    macros.setProperty("activeMask", 0xF, nullptr);
-    v1.addChild(macros, -1, nullptr);
-    juce::ValueTree outsV1("Outs");
-    outsV1.setProperty("activeMask", 0xF, nullptr);   // int32 mask, v1 style
-    v1.addChild(outsV1, -1, nullptr);
-    juce::ValueTree snaps("Snapshots");
-    snaps.setProperty("activeMask", 0xF, nullptr);
-    juce::ValueTree s0("S");
-    s0.setProperty("i", 0, nullptr);                // no x/y in v1 -> default placement
-    snaps.addChild(s0, -1, nullptr);
-    v1.addChild(snaps, -1, nullptr);
-    juce::ValueTree settings("Settings");
-    settings.setProperty("smoothingMs", 50.0, nullptr);
-    v1.addChild(settings, -1, nullptr);
-    State migrated;
-    CHECK(persistence::treeToState(v1, migrated));
-    CHECK(migrated.outActive == 0xFull);
-    CHECK(approx(migrated.settings.smoothingMs, 50.f));
-    CHECK(migrated.settings.gridDivisions == 12);
-    float dx, dy;
-    defaultSnapshotPos(0, dx, dy);
-    CHECK(approx(migrated.snapshots[0].x, dx));
-    CHECK(approx(migrated.snapshots[0].y, dy));
-}
-
-// Sequential Out count: SetOutCount activates 1..N, shrinks clear assignments.
+// Sequential point count: SetOutCount activates A1..N, shrinking orphans rows.
 static void testOutCount()
 {
     Engine e;
@@ -755,27 +849,37 @@ static void testOutCount()
     e.readMirror(s, outs);
     CHECK(s.outActive == lowMask<uint64_t>(10));
 
-    // assign macro0 -> out 9, then shrink to 5: that assignment is cleared
-    c = cmd(CmdType::SetAssignment);
-    c.a = 0; c.b = 0; c.out = 9; c.x = 0.f; c.y = 1.f; c.curve = CurveLinear;
+    // rows 10, 11 pointed at A11/A12 which are gone -> LED off, back to A1
+    e.readMirror(s, outs);
+    CHECK(!s.assigns[0][10].active && s.assigns[0][10].out == 0);
+    CHECK(!s.assigns[0][11].active && s.assigns[0][11].out == 0);
+
+    // a live row survives the shrink and keeps its curve
+    bindRow(e, 0, 3, 4);
+    c = cmd(CmdType::SetCurvePoints);
+    c.a = 0; c.b = 3; c.ptCount = 2;
+    c.pts[0] = { 0.f, 0.2f };
+    c.pts[1] = { 1.f, 0.6f };
     CHECK(e.pushCommand(c));
     e.tick(0.001f);
     c = cmd(CmdType::SetOutCount);
-    c.a = 5;
+    c.a = 8;
     CHECK(e.pushCommand(c));
     e.tick(0.001f);
     e.readMirror(s, outs);
-    CHECK(s.outActive == lowMask<uint64_t>(5));
-    CHECK(s.assignCount[0] == 0);
+    CHECK(s.outActive == lowMask<uint64_t>(8));
+    CHECK(s.assigns[0][3].active);
+    CHECK(s.assigns[0][3].out == 4);
+    CHECK(s.assigns[0][3].pointCount == 2);
 
-    // growing again does not restore cleared assignments
+    // growing again does not restore orphaned rows
     c = cmd(CmdType::SetOutCount);
     c.a = 12;
     CHECK(e.pushCommand(c));
     e.tick(0.001f);
     e.readMirror(s, outs);
     CHECK(s.outActive == lowMask<uint64_t>(12));
-    CHECK(s.assignCount[0] == 0);
+    CHECK(!s.assigns[0][10].active);
 
     // clamp above max
     c = cmd(CmdType::SetOutCount);
@@ -786,7 +890,8 @@ static void testOutCount()
     CHECK(activeCount(s.outActive) == kMaxOuts);
 }
 
-// Matrix view: same X/Y cursor over fixed grid cells; free x/y preserved.
+// D5: matrix is an alternative view of the same cursor; switching views never
+// moves the macros, and stored free positions stay untouched.
 static void testMatrixView()
 {
     Engine e;
@@ -802,11 +907,11 @@ static void testMatrixView()
     e.init(st);
     setSmoothing(e, 0.f);
 
-    Command c = cmd(CmdType::SetSettings);
-    c.settings = st.settings;
-    c.settings.smoothingMs = 0.f;
-    c.settings.morphView = 1;
-    CHECK(e.pushCommand(c));
+    Settings s2 = st.settings;
+    s2.smoothingMs = 0.f;
+    s2.morphView = 1;
+    setSettings(e, s2);
+
     e.setMorphXInput(0.3f); e.setMorphYInput(0.9f);   // S2 cell center
     e.tick(0.001f);
     CHECK(approx(e.macroValue(0), 1.f));
@@ -823,13 +928,59 @@ static void testMatrixView()
     CHECK(approx(s.snapshots[0].x, 0.2f));   // free positions untouched
     CHECK(approx(s.snapshots[1].x, 0.8f));
 
-    c = cmd(CmdType::SetSettings);
-    c.settings = s.settings;
-    c.settings.morphView = 0;
+    // switch back to Free: the macro position must NOT jump (D5)
+    const float before = e.macroValue(0);
+    s2.morphView = 0;
+    setSettings(e, s2);
+    e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), before));
+
+    // ... and a snapshot edit in matrix mode never re-evaluates the macros
+    s2.morphView = 1;
+    setSettings(e, s2);
+    const float beforePos = e.macroValue(0);
+    Command p = cmd(CmdType::SetSnapshotPos);
+    p.a = 0; p.x = 0.9f; p.y = 0.9f;
+    CHECK(e.pushCommand(p));
+    e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), beforePos));
+}
+
+// D5: matrix recall is instant (no MorphTime morph).
+static void testMatrixInstantRecall()
+{
+    Engine e;
+    State st = makeDefaultState();
+    for (int m = 0; m < kMaxMacros; ++m) {
+        st.snapshots[0].values[m] = 1.f;
+        st.snapshots[1].values[m] = 0.25f;
+    }
+    e.init(st);
+    setSmoothing(e, 0.f);
+
+    Command c = cmd(CmdType::RecallSnapshot);
+    c.a = 1;
     CHECK(e.pushCommand(c));
     e.tick(0.001f);
-    e.readMirror(s, outs);
-    CHECK(s.settings.morphView == 0);
+    CHECK(e.macroValue(0) > 0.f && e.macroValue(0) < 0.25f);   // timed morph (Free)
+    for (int i = 0; i < 200; ++i) e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), 0.25f));
+
+    Settings s2 = st.settings;
+    s2.smoothingMs = 0.f;
+    s2.morphView = 1;
+    setSettings(e, s2);
+    c = cmd(CmdType::RecallSnapshot);
+    c.a = 0;
+    CHECK(e.pushCommand(c));
+    e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), 1.f));      // instant in matrix
+    CHECK(e.takeInternalMacroMask() != 0);    // host still notified
+
+    // a note in matrix mode is instant too
+    e.triggerNote(61, 1);
+    e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), 0.25f));
 }
 
 // Armed Load A/B: a note (or click) loads the scene and consumes the arm.
@@ -884,37 +1035,230 @@ static void testArmedScene()
     CHECK(e.sceneA() == 2);
 }
 
-// v3: morphView roundtrip; v2 migration truncates snapshots and normalizes outs.
-static void testMigrationV3()
+// D9: autonomous X/Y cursor - straight flight, bounce inside [0,1], spin bends
+// the heading, inertia smooths it, clamps hold, standby stays free when OFF.
+static void testAutoBall()
+{
+    State st = makeDefaultState();
+    st.snapshotActive = 0;
+    for (int i = 0; i < 4; ++i) {
+        st.snapshotActive |= 1u << i;
+        for (int m = 0; m < kMaxMacros; ++m)
+            st.snapshots[i].values[m] = 0.f;
+    }
+    st.snapshots[0].x = 0.f; st.snapshots[0].y = 0.f; st.snapshots[0].values[0] = 1.f;
+    st.snapshots[1].x = 1.f; st.snapshots[1].y = 0.f; st.snapshots[1].values[0] = 0.2f;
+    st.snapshots[2].x = 0.f; st.snapshots[2].y = 1.f; st.snapshots[2].values[0] = 0.4f;
+    st.snapshots[3].x = 1.f; st.snapshots[3].y = 1.f; st.snapshots[3].values[0] = 0.6f;
+    st.morphX = 0.5f; st.morphY = 0.5f;
+    st.settings.smoothingMs = 0.f;
+
+    // straight horizontal flight with hard bounces, spin 0
+    Engine e;
+    Settings a = st.settings;
+    a.autoMorphOn = true;
+    a.autoSpeed = 1.f;
+    a.autoInertia = 0.f;
+    a.autoSpin = 0.f;
+    st.settings = a;
+    e.init(st);
+    const float x0 = e.morphX();
+    for (int i = 0; i < 200; ++i) e.tick(0.001f);
+    CHECK(e.morphX() > x0);                        // it moves
+    bool hitWall = false;
+    for (int i = 0; i < 3000; ++i) {
+        e.tick(0.001f);
+        const float x = e.morphX(), y = e.morphY();
+        if (x < -1e-5f || x > 1.00001f || y < -1e-5f || y > 1.00001f) {
+            CHECK(false);                          // never escapes the field
+            break;
+        }
+        if (x >= 0.999f)
+            hitWall = true;
+    }
+    CHECK(hitWall);
+    CHECK(approx(e.morphY(), 0.5f, 1e-3f));        // spin 0 keeps the axis
+
+    // macros follow the surface cursor in Free view
+    bindRow(e, 0, 0, 0);
+    State s; float outs[kMaxOuts];
+    e.readMirror(s, outs);
+    CHECK(outs[0] >= 0.f && outs[0] <= 1.f);
+
+    // spin 90 deg rotates the heading on the bounce -> the path leaves the axis
+    Settings spin = a;
+    spin.autoSpin = 90.f;
+    Engine es;
+    st.settings = spin;
+    es.init(st);
+    for (int i = 0; i < 2000; ++i) es.tick(0.001f);
+    CHECK(std::fabs(es.morphY() - 0.5f) > 1e-3f);
+
+    // clamps: speed 0.05..2, inertia 0..1, spin -180..180
+    Settings soft = a;
+    soft.autoInertia = 2.f;      // -> 1
+    soft.autoSpeed = 99.f;       // -> 2
+    soft.autoSpin = -900.f;      // -> -180
+    setSettings(e, soft);
+    e.readMirror(s, outs);
+    CHECK(approx(s.settings.autoInertia, 1.f));
+    CHECK(approx(s.settings.autoSpeed, 2.f));
+    CHECK(approx(s.settings.autoSpin, -180.f));
+    for (int i = 0; i < 500; ++i) {
+        e.tick(0.002f);
+        CHECK(e.morphX() >= -1e-4f && e.morphX() <= 1.0001f);
+        CHECK(e.morphY() >= -1e-4f && e.morphY() <= 1.0001f);
+    }
+
+    // matrix view: the marker moves, macros are not morphed by the cursor (D5)
+    Engine em;
+    State sm = st;
+    sm.settings = a;
+    sm.settings.morphView = 1;
+    em.init(sm);
+    const float xBefore = em.morphX();
+    for (int i = 0; i < 200; ++i) em.tick(0.001f);
+    CHECK(em.morphX() > xBefore);
+    CHECK(approx(em.macroValue(0), 0.f));          // cursor never morphs macros here
+
+    // OFF = standby: no work, nothing sent
+    Settings off = sm.settings;
+    off.autoMorphOn = false;
+    setSettings(em, off);
+    em.tick(0.001f);
+    em.takeOutChangedMask();
+    const float xHeld = em.morphX();
+    for (int i = 0; i < 100; ++i) em.tick(0.001f);
+    CHECK(approx(em.morphX(), xHeld, 1e-6f));
+    CHECK(em.takeOutChangedMask() == 0);
+
+    // manual cursor drag repositions the ball instead of fighting it (D9)
+    Engine ed;
+    State sd = st;
+    sd.settings = a;
+    sd.settings.autoSpeed = 0.05f;   // tiny steps so the drag target stays visible
+    ed.init(sd);
+    ed.setMorphXInput(0.11f);
+    ed.setMorphYInput(0.12f);
+    ed.tick(0.001f);
+    CHECK(approx(ed.morphX(), 0.11f, 1e-2f));
+    CHECK(approx(ed.morphY(), 0.12f, 1e-2f));
+}
+
+// v4: LED masks + auto settings roundtrip; min/max are gone for good.
+static void testSerialization()
 {
     Engine e;
     e.init(makeDefaultState());
-    Command c = cmd(CmdType::SetSettings);
-    c.settings.morphView = 1;
-    CHECK(e.pushCommand(c));
+    setSmoothing(e, 25.f);
+    e.setMacroInput(0, 0.42f);
+    e.pushCommand(cmd(CmdType::AddSnapshot));
+    bindRow(e, 0, 0, 2);
+    bindRow(e, 0, 1, 1);
+    Command c = cmd(CmdType::SetCurvePoints);
+    c.a = 0; c.b = 0; c.ptCount = 3;
+    c.pts[0] = { 0.f, 0.15f };
+    c.pts[1] = { 0.4f, 0.6f };
+    c.pts[2] = { 1.f, 0.95f };
+    e.pushCommand(c);
+    Command p = cmd(CmdType::SetSnapshotPos);
+    p.a = 0; p.x = 0.1f; p.y = 0.9f;
+    e.pushCommand(p);
+    State cur; float curOuts[kMaxOuts];
+    CHECK(e.readMirror(cur, curOuts));
+    Settings st = cur.settings;
+    st.autoMorphOn = true;
+    st.autoSpeed = 0.8f;
+    st.autoInertia = 0.3f;
+    st.autoSpin = -45.f;
+    setSettings(e, st);
     e.tick(0.001f);
+
     State s; float outs[kMaxOuts];
     CHECK(e.readMirror(s, outs));
     const auto tree = persistence::stateToTree(s);
     State loaded;
     CHECK(persistence::treeToState(tree, loaded));
-    CHECK(loaded.settings.morphView == 1);
+    CHECK(loaded.macroActive == s.macroActive);
+    CHECK(loaded.snapshotActive == s.snapshotActive);
+    CHECK(loaded.outActive == s.outActive);
+    CHECK(approx(loaded.macros[0], s.macros[0]));
+    CHECK(approx(loaded.settings.smoothingMs, 25.f));
+    CHECK(loaded.assignCount[0] == kMaxAssignments);
+    CHECK(loaded.assigns[0][0].out == 2);
+    CHECK(loaded.assigns[0][0].active);
+    CHECK(loaded.assigns[0][1].active);
+    CHECK(!loaded.assigns[0][2].active);
+    CHECK(loaded.assigns[0][0].curve == CurveCustom);
+    CHECK(loaded.assigns[0][0].pointCount == 3);
+    CHECK(approx(loaded.assigns[0][0].points[0].y, 0.15f));
+    CHECK(approx(loaded.assigns[0][0].points[2].y, 0.95f));
+    CHECK(approx(loaded.snapshots[4].values[0], s.snapshots[4].values[0]));
+    CHECK(approx(loaded.snapshots[0].x, 0.1f));
+    CHECK(approx(loaded.snapshots[0].y, 0.9f));
+    CHECK(loaded.settings.gridDivisions == 12);
+    CHECK(loaded.settings.gridSnap == true);
+    CHECK(loaded.settings.autoMorphOn);
+    CHECK(approx(loaded.settings.autoSpeed, 0.8f));
+    CHECK(approx(loaded.settings.autoInertia, 0.3f));
+    CHECK(approx(loaded.settings.autoSpin, -45.f));
+    CHECK(approx(loaded.morphX, s.morphX));
+    CHECK(approx(loaded.morphY, s.morphY));
 
-    juce::ValueTree v2("Bimbieras");
-    v2.setProperty("version", 2, nullptr);
-    juce::ValueTree snaps("Snapshots");
-    snaps.setProperty("activeMask", static_cast<int>(0xFFFFFFFFu), nullptr);   // 32 slots
-    v2.addChild(snaps, -1, nullptr);
-    juce::ValueTree outsV2("Outs");
-    outsV2.setProperty("activeMask",
-        static_cast<int64_t>((1ull << 0) | (1ull << 6) | (1ull << 12) | (1ull << 18)), nullptr);
-    v2.addChild(outsV2, -1, nullptr);
-    State mig;
-    CHECK(persistence::treeToState(v2, mig));
-    CHECK(activeCount(mig.snapshotActive) == kMaxSnapshots);   // 32 -> 25
-    CHECK((mig.snapshotActive & (1u << 25)) == 0);
-    CHECK(mig.outActive == lowMask<uint64_t>(4));              // group mask -> prefix
-    CHECK(mig.settings.morphView == 0);                        // missing -> default
+    // min/max really are gone from the tree
+    auto item = tree.getChildWithName("Assignments").getChild(0).getChild(0);
+    CHECK(!item.hasProperty("min"));
+    CHECK(!item.hasProperty("max"));
+
+    // version guard: unknown / future versions are refused
+    auto bad = tree;
+    bad.setProperty("version", 99, nullptr);
+    State untouched = makeDefaultState();
+    CHECK(!persistence::treeToState(bad, untouched));
+}
+
+// D6: v1-v3 files carry no v4 semantics -> refused, caller keeps defaults.
+static void testLegacyVersionsRefused()
+{
+    State out = makeDefaultState();
+    for (int v = 1; v <= 3; ++v) {
+        juce::ValueTree old("Bimbieras");
+        old.setProperty("version", v, nullptr);
+        juce::ValueTree macros("Macros");
+        macros.setProperty("activeMask", 0xF, nullptr);
+        old.addChild(macros, -1, nullptr);
+        juce::ValueTree assigns("Assignments");
+        juce::ValueTree perMacro("A");
+        perMacro.setProperty("i", 0, nullptr);
+        perMacro.setProperty("count", 1, nullptr);
+        juce::ValueTree item("a");
+        item.setProperty("out", 3, nullptr);
+        item.setProperty("min", 0.2, nullptr);
+        item.setProperty("max", 0.9, nullptr);
+        perMacro.addChild(item, -1, nullptr);
+        assigns.addChild(perMacro, -1, nullptr);
+        old.addChild(assigns, -1, nullptr);
+
+        out = makeDefaultState();
+        CHECK(!persistence::treeToState(old, out));   // refused -> default state
+        CHECK(out.macroActive == 0b11u);
+        CHECK(out.assigns[0][0].out == 0);
+        CHECK(!out.assigns[0][0].active);
+    }
+
+    // garbage / missing version
+    juce::ValueTree empty("Bimbieras");
+    CHECK(!persistence::treeToState(empty, out));
+    CHECK(!persistence::treeToState(juce::ValueTree("Other"), out));
+
+    // v4 without optional children still loads the defaults around them
+    juce::ValueTree v4("Bimbieras");
+    v4.setProperty("version", persistence::kStateVersion, nullptr);
+    State partial;
+    CHECK(persistence::treeToState(v4, partial));
+    CHECK(partial.assignCount[0] == kMaxAssignments);
+    CHECK(partial.outActive == lowMask<uint64_t>(kInitialOuts));
+    CHECK(partial.settings.autoMorphOn == false);
 }
 
 static void testRingOverflow()
@@ -923,39 +1267,43 @@ static void testRingOverflow()
     e.init(makeDefaultState());
     int accepted = 0;
     for (int i = 0; i < 2000; ++i)
-        if (e.pushCommand(cmd(CmdType::AddMacro)))
+        if (e.pushCommand(cmd(CmdType::SetArmScene)))
             ++accepted;
     CHECK(accepted < 2000);          // ring bounded, drops instead of corrupting
     e.tick(0.001f);
     State s; float outs[kMaxOuts];
     CHECK(e.readMirror(s, outs));
-    CHECK(activeCount(s.macroActive) <= kMaxMacros);
+    CHECK(activeCount(s.macroActive) == 2);
 }
 
 int main()
 {
     testDefaultState();
     testMappingSumClamp();
-    testInvertedRange();
+    testInvertedCurve();
+    testFreezeSemantics();
     testCurves();
     testSnapshots();
     testFader();
     testScenes();
     testNoteMorph();
+    testNoteStack();
     testMorphSurface();
     testCurvePoints();
     testSmoothingAndStandby();
     testSmoothing3s();
     testRealtimeMacroFaderRecall();
     testCapacities();
-    testRemovalClears();
+    testRemovalKeepsRows();
     testOutReveal();
     testOut60();
     testOutCount();
     testMatrixView();
+    testMatrixInstantRecall();
     testArmedScene();
+    testAutoBall();
     testSerialization();
-    testMigrationV3();
+    testLegacyVersionsRefused();
     testRingOverflow();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

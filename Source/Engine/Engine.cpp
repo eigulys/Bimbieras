@@ -6,20 +6,49 @@
 
 namespace bimbieras {
 
+static int lowestBit64Local(uint64_t& mask)
+{
+    int idx = 0;
+    while ((mask & 1ull) == 0) { mask >>= 1; ++idx; }
+    mask >>= 1;
+    return idx;
+}
+
+// Rows bound to a point that disappeared: LED off + fall back to A1, curve
+// data kept (re-growing the point list must not lose edited shapes).
+static void orphanRows(State& st, uint64_t removed)
+{
+    for (int m = 0; m < kMaxMacros; ++m)
+        for (int k = 0; k < st.assignCount[m]; ++k) {
+            Assignment& a = st.assigns[m][k];
+            if (a.out >= 0 && a.out < kMaxOuts && (removed & (1ull << a.out))) {
+                a.active = false;
+                a.out = 0;
+            }
+        }
+}
+
 State makeDefaultState()
 {
     State s;
-    for (int i = 0; i < kInitialMacros; ++i) {
-        s.macroActive |= 1u << i;
-        // Out-of-the-box mapping: Macro i -> Out i+1, full range, linear.
-        s.assignCount[i] = 1;
-        s.assigns[i][0] = Assignment { i, 0.f, 1.f, CurveLinear, 0, {} };
+    s.macroActive = 0b11;   // M1 + M2 active at start (D2)
+    for (int m = 0; m < kMaxMacros; ++m) {
+        // 12 always-visible rows, pre-bound to A1..A12, all inactive (D2).
+        s.assignCount[m] = kMaxAssignments;
+        for (int k = 0; k < kMaxAssignments; ++k) {
+            Assignment a;
+            a.out = k;
+            a.curve = CurveLinear;
+            a.pointCount = 0;
+            a.active = false;
+            s.assigns[m][k] = a;
+        }
     }
     for (int i = 0; i < kInitialSnapshots; ++i) {
         s.snapshotActive |= 1u << i;   // all start at identical macro positions (R3-Q5)
         defaultSnapshotPos(i, s.snapshots[i].x, s.snapshots[i].y);
     }
-    s.outActive = lowMask<uint64_t>(kInitialOuts);   // sequential: A1..A4
+    s.outActive = lowMask<uint64_t>(kInitialOuts);   // sequential: A1..A12 (D13)
     s.aSlot = 0;
     s.bSlot = 1;
     s.fader = 0.f;
@@ -36,14 +65,24 @@ void Engine::init(const State& s)
     morphTargetX_ = s.morphX;
     morphTargetY_ = s.morphY;
     morphGlide_ = false;
+    ballX_ = s.morphX;
+    ballY_ = s.morphY;
+    ballDirX_ = 1.f;
+    ballDirY_ = 0.f;
     firstTick_ = true;
     mirrorDirty_ = true;
     noteMorphActive_ = false;
+    noteStackSize_ = 0;
     surface_.rebuild(state_);
     outChangedMask_.store(0, std::memory_order_relaxed);
     internalMacroMask_.store(0, std::memory_order_relaxed);
     inputMask_.store(0, std::memory_order_relaxed);
-    noteEvent_.store(0, std::memory_order_relaxed);
+    for (int i = 0; i < kNoteRingSize; ++i)
+        noteOnRing_[i].store(0, std::memory_order_relaxed);
+    noteOnWrite_.store(0, std::memory_order_relaxed);
+    noteOnRead_.store(0, std::memory_order_relaxed);
+    noteOffMask_[0].store(0, std::memory_order_relaxed);
+    noteOffMask_[1].store(0, std::memory_order_relaxed);
     ringHead_.store(0, std::memory_order_relaxed);
     ringTail_.store(0, std::memory_order_relaxed);
     pendingFull_.ready.store(false, std::memory_order_relaxed);
@@ -92,9 +131,46 @@ void Engine::setSceneInput(bool isA, int slot)
 
 void Engine::triggerNote(int note, int vel127)
 {
+    // MPSC ring: the consumer stops at the first empty slot, so claim-then-
+    // write ordering is preserved without locks (notes are never reordered).
+    const uint32_t idx = noteOnWrite_.fetch_add(1, std::memory_order_relaxed)
+                         & (kNoteRingSize - 1);
     const uint64_t ev = static_cast<uint64_t>(static_cast<uint32_t>(note + 1000))
-                      | (static_cast<uint64_t>(static_cast<uint32_t>(vel127)) << 32);
-    noteEvent_.store(ev, std::memory_order_release);   // last-note-wins (chords)
+                      | (static_cast<uint64_t>(static_cast<uint32_t>(vel127 & 0xFF)) << 32);
+    noteOnRing_[idx].store(ev, std::memory_order_release);
+}
+
+void Engine::releaseNote(int note)
+{
+    if (note < 0 || note > 127)
+        return;
+    noteOffMask_[note >> 6].fetch_or(1ull << (note & 63), std::memory_order_acq_rel);
+}
+
+void Engine::pushNoteStack(int note, int vel)
+{
+    if (noteStackSize_ >= kMaxNoteStack) {   // cap: drop the oldest held note
+        for (int i = 1; i < kMaxNoteStack; ++i)
+            noteStack_[i - 1] = noteStack_[i];
+        --noteStackSize_;
+    }
+    noteStack_[noteStackSize_].note = note;
+    noteStack_[noteStackSize_].vel = vel;
+    ++noteStackSize_;
+}
+
+bool Engine::removeNoteStack(int note)
+{
+    for (int i = noteStackSize_ - 1; i >= 0; --i) {
+        if (noteStack_[i].note != note)
+            continue;
+        const bool wasTop = (i == noteStackSize_ - 1);
+        for (int j = i; j < noteStackSize_ - 1; ++j)
+            noteStack_[j] = noteStack_[j + 1];
+        --noteStackSize_;
+        return wasTop;
+    }
+    return false;
 }
 
 bool Engine::pushCommand(const Command& c)
@@ -177,6 +253,42 @@ void Engine::evaluateSurface()
     internalMacroMask_.fetch_or(state_.macroActive, std::memory_order_acq_rel);
 }
 
+// Note-on -> morph into that note's snapshot (D4). Duration: velocity->time
+// maps 127 -> minTimeMs .. 1 -> maxTimeMs; otherwise MorphTime. In Matrix view
+// every recall is instant (D5). An armed Load A/B consumes the note instead.
+void Engine::startNoteMorph(int note, int vel)
+{
+    const int slot = note - state_.settings.baseNote;
+    if (slot < 0 || slot >= kMaxSnapshots || (state_.snapshotActive & (1u << slot)) == 0)
+        return;
+    cancelMorphGlide();
+    if (state_.armedScene >= 0) {
+        loadScene(state_.armedScene == 0, slot);
+        state_.armedScene = -1;
+        return;
+    }
+    std::memcpy(noteMorphFrom_, state_.macros, sizeof(noteMorphFrom_));
+    noteMorphTarget_ = slot;
+    noteMorphElapsed_ = 0.f;
+    const Settings& st = state_.settings;
+    if (st.morphView == 1) {
+        noteMorphDuration_ = 0.f;
+    } else if (st.velocityMode) {
+        const int v = vel < 1 ? 1 : (vel > 127 ? 127 : vel);
+        noteMorphDuration_ = st.maxTimeMs
+            + (st.minTimeMs - st.maxTimeMs) * (static_cast<float>(v - 1) / 126.f);
+    } else {
+        noteMorphDuration_ = st.morphTimeMs;
+    }
+    if (noteMorphDuration_ <= 0.f) {   // instant: Matrix recall (D5)
+        std::memcpy(state_.macros, state_.snapshots[slot].values, sizeof(state_.macros));
+        internalMacroMask_.fetch_or(state_.macroActive, std::memory_order_acq_rel);
+        noteMorphActive_ = false;
+        return;
+    }
+    noteMorphActive_ = true;
+}
+
 void Engine::applyCommand(const Command& c)
 {
     switch (c.type) {
@@ -192,17 +304,15 @@ void Engine::applyCommand(const Command& c)
             state_.armedScene = (c.a >= -1 && c.a <= 1) ? c.a : -1;
             break;
         }
-        case CmdType::AddMacro: {
-            const int i = firstFreeSlot(state_.macroActive, kMaxMacros);
-            if (i >= 0)
-                state_.macroActive |= 1u << i;
-            break;
-        }
-        case CmdType::RemoveMacro: {
+        case CmdType::SetMacroActive: {
+            // D2: the mask bit only. Assignments and FL links survive both ways
+            // (no FHD_KillIntCtrl, no curve cleanup).
             const int i = c.a;
-            if (i >= 0 && i < kMaxMacros && (state_.macroActive & (1u << i))) {
-                state_.macroActive &= ~(1u << i);
-                state_.assignCount[i] = 0;
+            if (i >= 0 && i < kMaxMacros) {
+                if (c.x != 0.f)
+                    state_.macroActive |= 1u << i;
+                else
+                    state_.macroActive &= ~(1u << i);
             }
             break;
         }
@@ -214,7 +324,8 @@ void Engine::applyCommand(const Command& c)
                 state_.snapshotActive |= 1u << i;
                 std::memcpy(state_.snapshots[i].values, state_.macros, sizeof(state_.macros));
                 surface_.rebuild(state_);
-                evaluateSurface();
+                if (state_.settings.morphView == 0)
+                    evaluateSurface();   // matrix layout ignores stored x/y (D5)
             }
             break;
         }
@@ -227,7 +338,8 @@ void Engine::applyCommand(const Command& c)
                 if (state_.bSlot == i)
                     state_.bSlot = firstActiveSlot(state_.snapshotActive, kMaxSnapshots);
                 surface_.rebuild(state_);
-                evaluateSurface();
+                if (state_.settings.morphView == 0)
+                    evaluateSurface();
             }
             break;
         }
@@ -239,45 +351,40 @@ void Engine::applyCommand(const Command& c)
         }
         case CmdType::RecallSnapshot: {
             // Selecting a snapshot morphs the macros into it (smoothstep over
-            // MorphTime, same mechanism as note-triggered morph).
+            // MorphTime, same mechanism as note-triggered morph); Matrix is
+            // instant (D5).
             const int i = c.a;
             if (i >= 0 && i < kMaxSnapshots && (state_.snapshotActive & (1u << i))) {
                 cancelMorphGlide();
                 std::memcpy(noteMorphFrom_, state_.macros, sizeof(noteMorphFrom_));
                 noteMorphTarget_ = i;
                 noteMorphElapsed_ = 0.f;
-                noteMorphDuration_ = state_.settings.morphTimeMs;
-                noteMorphActive_ = true;
+                noteMorphDuration_ =
+                    (state_.settings.morphView == 1) ? 0.f : state_.settings.morphTimeMs;
+                if (noteMorphDuration_ <= 0.f) {
+                    std::memcpy(state_.macros, state_.snapshots[i].values, sizeof(state_.macros));
+                    internalMacroMask_.fetch_or(state_.macroActive, std::memory_order_acq_rel);
+                    noteMorphActive_ = false;
+                } else {
+                    noteMorphActive_ = true;
+                }
             }
             break;
         }
-        case CmdType::AddAssignment: {
-            const int m = c.a;
-            if (m >= 0 && m < kMaxMacros && (state_.macroActive & (1u << m))
-                && state_.assignCount[m] < kMaxAssignments) {
-                const int out = firstActiveSlot(state_.outActive, kMaxOuts);
-                state_.assigns[m][state_.assignCount[m]++] =
-                    Assignment { out >= 0 ? out : 0, 0.f, 1.f, CurveLinear, 0, {} };
-            }
-            break;
-        }
-        case CmdType::RemoveAssignment: {
+        case CmdType::SetAssignActive: {
             const int m = c.a, k = c.b;
-            if (m >= 0 && m < kMaxMacros && k >= 0 && k < state_.assignCount[m]) {
-                for (int j = k; j < state_.assignCount[m] - 1; ++j)
-                    state_.assigns[m][j] = state_.assigns[m][j + 1];
-                --state_.assignCount[m];
-            }
+            if (m >= 0 && m < kMaxMacros && k >= 0 && k < state_.assignCount[m])
+                state_.assigns[m][k].active = (c.x != 0.f);
             break;
         }
         case CmdType::SetAssignment: {
+            // Row LED (active) and curve are untouched here: only the target
+            // point and the curve preset change (min/max are gone, D6).
             const int m = c.a, k = c.b;
             if (m >= 0 && m < kMaxMacros && k >= 0 && k < state_.assignCount[m]
                 && c.out >= 0 && c.out < kMaxOuts) {
                 Assignment& a = state_.assigns[m][k];
                 a.out = c.out;
-                a.min = clamp01(c.x);
-                a.max = clamp01(c.y);
                 const int newCurve = (c.curve >= 0 && c.curve < CurveCount) ? c.curve : CurveLinear;
                 if (newCurve != a.curve) {
                     a.curve = newCurve;
@@ -301,32 +408,15 @@ void Engine::applyCommand(const Command& c)
             const int i = c.a;
             if (i >= 0 && i < kMaxOuts && (state_.outActive & (1ull << i))) {
                 state_.outActive &= ~(1ull << i);
-                for (int m = 0; m < kMaxMacros; ++m) {
-                    int n = 0;
-                    for (int k = 0; k < state_.assignCount[m]; ++k)
-                        if (state_.assigns[m][k].out != i)
-                            state_.assigns[m][n++] = state_.assigns[m][k];
-                    state_.assignCount[m] = n;
-                }
+                orphanRows(state_, 1ull << i);
             }
             break;
         }
         case CmdType::SetOutCount: {
             const int n = c.a < 0 ? 0 : (c.a > kMaxOuts ? kMaxOuts : c.a);
             const uint64_t keep = lowMask<uint64_t>(n);
-            const uint64_t removed = state_.outActive & ~keep;
             state_.outActive = keep;
-            for (int i = 0; i < kMaxOuts; ++i) {
-                if ((removed & (1ull << i)) == 0)
-                    continue;
-                for (int m = 0; m < kMaxMacros; ++m) {
-                    int w = 0;
-                    for (int k = 0; k < state_.assignCount[m]; ++k)
-                        if (state_.assigns[m][k].out != i)
-                            state_.assigns[m][w++] = state_.assigns[m][k];
-                    state_.assignCount[m] = w;
-                }
-            }
+            orphanRows(state_, ~keep & lowMask<uint64_t>(kMaxOuts));
             break;
         }
         case CmdType::SetSettings: {
@@ -345,13 +435,23 @@ void Engine::applyCommand(const Command& c)
             if (s.gridDivisions > 32)           s.gridDivisions = 32;
             if (s.morphView < 0)                s.morphView = 0;
             if (s.morphView > 1)                s.morphView = 1;
+            if (!(s.autoSpeed >= 0.05f))        s.autoSpeed = 0.05f;   // D9
+            if (s.autoSpeed > 2.f)              s.autoSpeed = 2.f;
+            if (!(s.autoInertia >= 0.f))        s.autoInertia = 0.f;
+            if (s.autoInertia > 1.f)            s.autoInertia = 1.f;
+            if (!(s.autoSpin >= -180.f))        s.autoSpin = -180.f;
+            if (s.autoSpin > 180.f)             s.autoSpin = 180.f;
             const bool viewChanged = s.morphView != state_.settings.morphView;
-            state_.settings = s;
-            if (viewChanged) {
-                // Same X/Y cursor, new snapshot layout -> macros re-evaluate.
-                surface_.rebuild(state_);
-                evaluateSurface();
+            if (s.autoMorphOn && !state_.settings.autoMorphOn) {
+                // Switching the autonomous cursor on: start from where the
+                // manual cursor stands, keep the last heading.
+                ballX_ = state_.morphX;
+                ballY_ = state_.morphY;
+                morphGlide_ = false;
             }
+            state_.settings = s;
+            if (viewChanged)
+                surface_.rebuild(state_);   // D5: a view switch never moves the macros
             break;
         }
         case CmdType::SetSnapshotPos: {
@@ -360,7 +460,8 @@ void Engine::applyCommand(const Command& c)
                 state_.snapshots[i].x = clamp01(c.x);
                 state_.snapshots[i].y = clamp01(c.y);
                 surface_.rebuild(state_);
-                evaluateSurface();
+                if (state_.settings.morphView == 0)
+                    evaluateSurface();
             }
             break;
         }
@@ -376,8 +477,8 @@ void Engine::applyCommand(const Command& c)
                 tmp[i].x = clamp01(c.pts[i].x);
                 tmp[i].y = clamp01(c.pts[i].y);
             }
-            tmp[0] = { 0.f, 0.f };           // endpoints fixed (R2-Q3)
-            tmp[n - 1] = { 1.f, 1.f };
+            tmp[0].x = 0.f;                // X fixed, Y free (D7)
+            tmp[n - 1].x = 1.f;
             for (int i = 2; i < n - 1; ++i) {   // sort interior by x
                 CurvePoint p = tmp[i];
                 int j = i - 1;
@@ -401,6 +502,54 @@ void Engine::applyCommand(const Command& c)
     }
 }
 
+// Autonomous cursor (D9): straight flight at autoSpeed units/s, wall bounce
+// into [0,1], autoSpin degrees added to the heading on every bounce,
+// autoInertia smooths the heading change (0 = hard snap, 1 = very wide arc).
+void Engine::tickAutoBall(float dt)
+{
+    if (dt <= 0.f)
+        return;
+    const Settings& st = state_.settings;
+    float vx = ballDirX_ * st.autoSpeed * dt;
+    float vy = ballDirY_ * st.autoSpeed * dt;
+    float nx = ballX_ + vx;
+    float ny = ballY_ + vy;
+
+    bool bounced = false;
+    if (nx < 0.f)      { nx = 0.f; vx = -vx; bounced = true; }
+    else if (nx > 1.f) { nx = 1.f; vx = -vx; bounced = true; }
+    if (ny < 0.f)      { ny = 0.f; vy = -vy; bounced = true; }
+    else if (ny > 1.f) { ny = 1.f; vy = -vy; bounced = true; }
+
+    if (bounced && st.autoSpin != 0.f) {
+        const float a = st.autoSpin * (3.14159265358979f / 180.f);
+        const float ca = std::cos(a), sa = std::sin(a);
+        const float rx = vx * ca - vy * sa;
+        const float ry = vx * sa + vy * ca;
+        vx = rx; vy = ry;
+    }
+
+    const float len = std::sqrt(vx * vx + vy * vy);
+    if (len > 1e-9f) {
+        const float tdx = vx / len, tdy = vy / len;
+        const float k = (st.autoInertia <= 0.f)
+            ? 1.f
+            : 1.f - std::exp(-dt / (st.autoInertia * 0.3f));
+        float dx = ballDirX_ + (tdx - ballDirX_) * k;
+        float dy = ballDirY_ + (tdy - ballDirY_) * k;
+        const float dl = std::sqrt(dx * dx + dy * dy);
+        if (dl > 1e-9f) {
+            ballDirX_ = dx / dl;
+            ballDirY_ = dy / dl;
+        }
+    }
+
+    ballX_ = nx;
+    ballY_ = ny;
+    state_.morphX = ballX_;
+    state_.morphY = ballY_;
+}
+
 void Engine::cancelMorphGlide()
 {
     if (!morphGlide_)
@@ -414,18 +563,22 @@ void Engine::cancelMorphGlide()
 void Engine::recompute()
 {
     float raw[kMaxOuts] = {};
+    bool hasFeed[kMaxOuts] = {};
     for (int m = 0; m < kMaxMacros; ++m) {
         if ((state_.macroActive & (1u << m)) == 0)
-            continue;
+            continue;   // D2: a deactivated macro emits nothing, links stay alive
         const float x = state_.macros[m];
         for (int k = 0; k < state_.assignCount[m]; ++k) {
             const Assignment& a = state_.assigns[m][k];
+            if (!a.active)
+                continue;   // D2/D3: row LED off - no contribution
             if ((state_.outActive & (1ull << a.out)) == 0)
                 continue;
             const float cv = a.pointCount >= 2
                 ? applyCurvePoints(a.points, a.pointCount, x)
                 : applyCurve(a.curve, x);
-            raw[a.out] += a.min + cv * (a.max - a.min);
+            raw[a.out] += cv;   // the curve covers the whole range (D6)
+            hasFeed[a.out] = true;
         }
     }
 
@@ -436,6 +589,8 @@ void Engine::recompute()
             outVals_[i] = 0.f;
             continue;
         }
+        if (!hasFeed[i])
+            continue;   // D3 freeze: last value holds, nothing is re-sent
         outVals_[i] = clamp01(raw[i]);
         const intptr_t sdk = static_cast<intptr_t>(outVals_[i] * static_cast<float>(kOutScale));
         if (sdk != lastSent_[i]) {
@@ -479,15 +634,21 @@ void Engine::tick(float dt)
         state_ = pendingFull_.s;
         firstTick_ = true;
         noteMorphActive_ = false;
+        noteStackSize_ = 0;
+        noteOffMask_[0].store(0, std::memory_order_relaxed);
+        noteOffMask_[1].store(0, std::memory_order_relaxed);
         morphGlide_ = false;
         morphTargetX_ = state_.morphX;
         morphTargetY_ = state_.morphY;
+        ballX_ = state_.morphX;
+        ballY_ = state_.morphY;
         surface_.rebuild(state_);   // saved macros stay authoritative until an edit
         work = true;
     }
 
     if (flushFlag_.exchange(false, std::memory_order_acq_rel)) {
         cancelMorphGlide();   // break smoothing continuity: jump to the target
+        noteStackSize_ = 0;   // playback seek: held notes are gone
         work = true;
     }
 
@@ -518,7 +679,15 @@ void Engine::tick(float dt)
                 morphTargetX_ = clamp01(morphXInput_.load(std::memory_order_relaxed));
             if (mask & (1u << 12))
                 morphTargetY_ = clamp01(morphYInput_.load(std::memory_order_relaxed));
-            morphGlide_ = true;
+            if (state_.settings.autoMorphOn) {
+                // Manual cursor movement repositions the ball (D9) - no glide,
+                // the autonomous cursor continues from the dragged point.
+                morphGlide_ = false;
+                ballX_ = state_.morphX = morphTargetX_;
+                ballY_ = state_.morphY = morphTargetY_;
+            } else {
+                morphGlide_ = true;
+            }
         }
         if (mask & (1u << 13))
             loadScene(true, sceneAInput_.load(std::memory_order_relaxed));
@@ -548,33 +717,54 @@ void Engine::tick(float dt)
         work = true;
     }
 
-    const uint64_t ev = noteEvent_.exchange(0, std::memory_order_acq_rel);
-    if (ev != 0) {
+    // Note-ons first, then note-offs: a very short note in the same tick ends
+    // up removed from the stack and retriggers the newest note still held (D4).
+    uint32_t read = noteOnRead_.load(std::memory_order_relaxed);
+    for (int i = 0; i < kNoteRingSize; ++i) {
+        const uint64_t ev = noteOnRing_[read & (kNoteRingSize - 1)]
+                                .exchange(0, std::memory_order_acq_rel);
+        if (ev == 0)
+            break;   // producer claimed but has not written yet: retry next tick
+        ++read;
         const int note = static_cast<int>(ev & 0xFFFFFFFFu) - 1000;
         const int vel = static_cast<int>(ev >> 32);
-        const int slot = note - state_.settings.baseNote;
-        if (slot >= 0 && slot < kMaxSnapshots && (state_.snapshotActive & (1u << slot))) {
-            cancelMorphGlide();
-            if (state_.armedScene >= 0) {
-                // Armed Load A/B: the note picks the scene's snapshot instead
-                // of triggering a note morph; the arm consumes itself.
-                loadScene(state_.armedScene == 0, slot);
-                state_.armedScene = -1;
-            } else {
-                std::memcpy(noteMorphFrom_, state_.macros, sizeof(noteMorphFrom_));
-                noteMorphTarget_ = slot;
-                noteMorphElapsed_ = 0.f;
-                const Settings& st = state_.settings;
-                if (st.velocityMode) {
-                    const int v = vel < 1 ? 1 : (vel > 127 ? 127 : vel);
-                    noteMorphDuration_ = st.maxTimeMs
-                        + (st.minTimeMs - st.maxTimeMs) * (static_cast<float>(v - 1) / 126.f);
-                } else {
-                    noteMorphDuration_ = st.morphTimeMs;
-                }
-                noteMorphActive_ = true;
+        pushNoteStack(note, vel);
+        startNoteMorph(note, vel);
+        work = true;
+    }
+    noteOnRead_.store(read, std::memory_order_relaxed);
+
+    const uint64_t off0 = noteOffMask_[0].exchange(0, std::memory_order_acq_rel);
+    const uint64_t off1 = noteOffMask_[1].exchange(0, std::memory_order_acq_rel);
+    if (off0 | off1) {
+        bool topDropped = false;
+        for (int w = 0; w < 2; ++w) {
+            uint64_t m = w ? off1 : off0;
+            while (m != 0) {
+                const int bit = lowestBit64Local(m);
+                const int note = (w << 6) + bit;
+                if (removeNoteStack(note))
+                    topDropped = true;
+                work = true;
             }
         }
+        // Release of the newest note falls back to the previous one; an empty
+        // stack holds the current position (D4).
+        if (topDropped && noteStackSize_ > 0) {
+            const NoteEntry& top = noteStack_[noteStackSize_ - 1];
+            startNoteMorph(top.note, top.vel);
+        }
+    }
+
+    // Autonomous X/Y cursor (D9). It keeps moving during a note morph but the
+    // morph owns the macros until it finishes; in Matrix mode only the marker
+    // moves (macros are not morphed by the cursor, D5).
+    if (state_.settings.autoMorphOn) {
+        tickAutoBall(dt);
+        morphTargetX_ = state_.morphX;
+        morphTargetY_ = state_.morphY;
+        if (!noteMorphActive_ && state_.settings.morphView == 0)
+            evaluateSurface();
         work = true;
     }
 

@@ -9,6 +9,10 @@
 
 namespace bimbieras {
 
+// All 10 macro slots are always visible (D2). The corner LED activates or
+// deactivates a macro; deactivating keeps its assignments and FL links and only
+// stops the output, and the knob stays draggable so a position can be edited
+// silently. No "+"/"x" any more.
 class MacroPanel : public juce::Component, private juce::Slider::Listener {
 public:
     MacroPanel(BimbierasPlugin& plugin, std::function<void(int)> onSelect);
@@ -20,7 +24,7 @@ public:
 private:
     void sliderValueChanged(juce::Slider* s) override;
     void sliderDragStarted(juce::Slider* s) override;
-    void confirmRemove(int i);
+    void toggleMacro(int i);
 
     BimbierasPlugin& plugin_;
     std::function<void(int)> onSelect_;
@@ -29,8 +33,7 @@ private:
 
     MenuSlider knobs_[kMaxMacros];
     juce::TextButton labels_[kMaxMacros];
-    juce::TextButton remove_[kMaxMacros];
-    juce::TextButton add_;
+    juce::TextButton leds_[kMaxMacros];   // activation toggle
 };
 
 } // namespace bimbieras

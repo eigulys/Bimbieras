@@ -5,24 +5,33 @@
 ## 9 rato būsena (2026-12-14) — `PLAN.md` E0–E6
 
 - **E0 baseline — ✅:** `build.bat` žalias; `BimbierasTests.exe` 288/0; baseline PNG užfiksuoti naujais vardais: `User/ui-check-r9-base-760.png`, `User/ui-check-r9-base-1140.png`.
-- **E1 diagnostika — kodo dalis ✅, laukiama vartotojo FL eksperimentų.** `Source/Bridge/BimbierasPlugin.h` pridėti du compile-time toggle'ai (projekto default — abu `0`; patikrinta, kad variantas `1/1` kompiliuojasi). **Dėmesio: HEAD `794d52b` įkomituotas vartotojo vietinis `REASSERT=1` (pasiruošimas eksperimentui); `DEBUG_LOG` vis dar 0 — eksperimento (b) žingsniui perjunk į 1. `build\dist\Bimbieras_x64.dll` sukompiliuotas dar su 0/0 — prieš deploy būtinai perleisk `build.bat`. Po eksperimento, jei reassert fix nepaliekamas, grąžinti abu į 0:**
+- **E1 diagnostika — ✅ UŽDARYTA 2026-12-15 su D12 fallback (dokumentuota FL riba).** `Source/Bridge/BimbierasPlugin.h` toggle'ai `BIMBIERAS_DEBUG_LOG` ir `BIMBIERAS_REASSERT` **grąžinti į 0** (kodas lieka diagnostikai); `README.md` pridėta skiltis „Žinoma FL riba: channel rack „Link to controller" override", `PLAN.md` E1 skiltyje užfiksuotas rezultatas.
   - `BIMBIERAS_DEBUG_LOG` — CRT `fprintf` į `%TEMP%\bimbieras_log.txt`: `Dispatcher` ID/Index/Value, `ProcessParam` idx/val/RECFlags, `NewTick` out siuntimai (index, raw, float), `uiCommand` (type/a/b/out/curve/x/y/ptCount), `TriggerVoice` (handle/note/vel), `Voice_Release/Kill`.
   - `BIMBIERAS_REASSERT` — `NewTick` kas **250 ms** persiunčia `OnControllerChanged` visiems aktyviems Out'ams (nepriklausomai nuo pokyčio); `reassertTimer_` — mixing thread, be heap/lock.
-- **E1 FL eksperimentų checklist'as (vartotojas; po kiekvieno žingsnio — `%TEMP%\bimbieras_log.txt` išsaugoti kopija):**
-  1. Paruoštis: `BimbierasPlugin.h` toggle'ai → `DEBUG_LOG=1`, `REASSERT=0`; `build.bat`; `install-admin.bat`; FL instanciją pašalinti + įkelti iš naujo.
-  2. (a) channel rack: link target knob → macro „Link to controller" → judinam macro → **target seka** (baseline OK).
-  3. (b) rankiai pajudinti target knob'ą → judinti macro → target **nebejuda** (bug reprodukcija); log'e tuo tarpu matytis `NewTick send out=…` reikšmėms keičiantis → įrodo, kad plugin event'us siunčia, problema FL pusėje.
-  4. (c) `REASSERT=1` → build → deploy → reload → pakartoti (b): jei target **vėl seka** po rankinio tweak'io → fix = palikti reassert kaip nuolatinę elgseną (be define; fiksuoti GRILLING/E1 rezultatu).
-  5. (d) jei ne — po praradimo atidaryti link dialog → „Reset" (be projekto reload) → užfiksuoti, ar atkuria sekimą.
-  6. (e) Patcher kontrolė: tas pats flow ten turi veikti (patvirtinti, kad skirtumas tik channel rack).
-  7. Rezultatą (c/d/e + log'ų išvadas) įrašyti į HANDOFF/GRILLING → tada arba reassert fix, arba D12 fallback: dokumentuota FL riba + Patcher workaround (`README.md` + `HANDOFF.md`).
-- **Sesija uždaryta 2026-12-14 laukiant vartotojo E1 FL eksperimento rezultatų.** Nauja sesija: FIRST paklausti/perskaityti eksperimento rezultatus (a–e punktai + `%TEMP%\bimbieras_log.txt` įžvalgos) → užfiksuoti E1 rezultatą (fix arba D12 fallback) → tik tada tęsti **E2** (engine + serializacija v4). Vartotojas žadėjo duomenis kitoje sesijoje.
-- **E2–E6 — nepradėti.**
+- **E1 FL eksperimentų rezultatas (vartotojas, 2026-12-15, build'as su `REASSERT=1`):**
+  - **Channel rack:** po rankinio target knob'ą pajudinus, macro toliau **neregistruoja** target'o, nors `OnControllerChanged` persiunčiamas kas 250 ms; link'as „Assignment to controller" lange vis dar rodomas; **nieko nekeitus paspaudus „Apply" ryšys atsistato**.
+  - **Patcher:** tas pats build'as veikia — pajudinus target knob'ą jis per ≤250 ms nušoka atgal į macro padėtį.
+  - **Išvada:** įskiepio siuntimo kelias tvarkingas (įrodo Patcher), griūva FL channel rack link manageriaus vidinė „manual override" būsena. SDK neturi API link'ui perarmuoti (tik `FHD_KillIntCtrl`), todėl fix'o plugin'e nėra. `DEBUG_LOG` (b) žingsnis neatliktas — jis nebeduoda naujos informacijos.
+- **E2 — ✅ ĮGYVENDINTA 2026-12-15** (engine + serializacija v4; `build.bat` žalias, `BimbierasTests.exe` **1669 patikros / 0 klaidų**, `BimbierasPreview.exe` renderinasi be klaidų — PNG `User/ui-check-r9-e2-760.png`, `-1140`). Kas padaryta:
+  - `Capacity.h`: `kInitialOuts = 12` (D13), `kInitialMacros` **pašalintas**, nauja `kMaxNoteStack = 128`, `kNoteRingSize = 64`.
+  - `StateTypes.h`: `Assignment` be `min`/`max`, su `bool active` (D6); `Settings` + `autoMorphOn/autoSpeed/autoInertia/autoSpin` (D9); `CmdType`: `AddMacro`/`RemoveMacro`/`AddAssignment`/`RemoveAssignment` **pašalinti**, vietoj jų `SetMacroActive` (a=slot, x=0/1) ir `SetAssignActive` (a=macro, b=row, x=0/1).
+  - `makeDefaultState()`: `macroActive = 0b11`, visiems 10 macro `assignCount = 12` su `out = k` (A1…A12) ir `active = false`, `outActive = A1..A12`.
+  - `Engine::recompute()`: aktyvus Out be maitinimo ** freezes** (laiko paskutinę reikšmę, nesiunčia — D3); neaktyvūs Out → 0; indėlis = `applyCurve(...)` be min/max.
+  - `applyCommand`: `SetOutCount`/`RemoveOut` orphan rows (LED off + `out = 0`, kreivė lieka); `SetSettings` nauji clamp'ai (speed 0.05–2, inertia 0–1, spin −180…180) ir **be** `evaluateSurface()` peržiūros keitimui (D5); `AddSnapshot`/`RemoveSnapshot`/`SetSnapshotPos` vertina tik `morphView == 0`; `RecallSnapshot` Matrix'e = **instant**; `SetCurvePoints` galiniai X fiksuotas (0/1), **Y laisvas** (D7).
+  - Note stack (D4): `noteOnRing_` (MPSC, be heap/lock) vietoj last-note-wins `noteEvent_`, `noteOffMask_[2]`, `noteStack_[128]`; note-off pašalina viršutinę natą → retrigger naujausios likusios su **jos** velocity laiku; tuščias stekas → laikoma pozicija. Bridge: `voiceNote_[kVoiceSlots]`, `Voice_Release`/`Voice_Kill` → `engine_.releaseNote(note)`.
+  - Autonomous ball (D9): `tickAutoBall(dt)` — tiesus judėjimas, atsimušimas į [0,1], `autoSpin` pasuka kryptį po atsimušimo, `autoInertia` glodina (k = 1−exp(−dt/(inertia·0.3))), rankinis X/Y drag perpozicionuoja kamuoliuką; Matrix režime juda tik žymeklis.
+  - `Persistence`: **v4** (`kStateVersion = 4`) — `active` property eilutėse, `min`/`max` išmesti, settings auto laukai; **v1–v3 → `treeToState` grąžina false → default būsena** (D6).
+  - Bridge: `GetName(FPN_Param)` rodo visus 10 macro vardus (jokio mask filtraus), `macroMaskMirror_` pašalintas; `uiCommand` nebebestebi `FHD_NamesChanged` macro pokyčiams.
+  - **Dalį E4 jau padaryta kartu su E2 (kad DLL kompiliuotųsi):** `MacroPanel` — 10 rankenėlių visada, be „+"/„x", LED kampuje → `SetMacroActive`, neaktyvus macro paryškintas alpha bet drag'insamas; `AssignmentPanel` — 12 fiksuotų eilučių, LED → `SetAssignActive`, miniatiūra be min/max. **Likutinis E4/E5 darbas:** LED grafika (lampa vietoj „I" teksto), `ValueBox` (NotesPanel Time/Min/Max, MorphPanel Speed/Inertia/Spin + Auto LED), SnapshotPanel Matrix click/žymeklio slėpimas, tema/logo/layout 760×760 + aspect-snap.
+- **E3, E5 — nepradėti; E4 — dalis (Macro/Assignment paneliai) padaryta viršuje.**
+- **Sesija uždaryta 2026-12-15 po E2.** Kita sesija: `PLAN.md` **E3** (curve editor galiniai taškai + presetai), tada E4 likutis, E5, E6 (FL checklist + deploy vartotojo).
 
 ## TL;DR būsena (8 ratas)
 
+**Pastaba (9 ratas, E2 2026-12-15):** žemiau esąs 8 rato sąrašas — istorija. E2 jį dalinai perrašė: 4 punktas nebegalioja (`min`/`max` **pašalinti** iš engine + state, serializacija **v4**, legacy failai → default), Macro/Assignment „+"/„x" mygtukai pakeisti LED aktyvatoriais (D2). Aktualu — „9 rato būsena" viršuje.
+
 - **Pagrindinės funkcijos vartotojo patvirtintos veikiančiomis** FL 2026 („funkciškai kol kas viskas atrodo gerai“). MVP + 2a–2d + 7 rato UX + **8 rato UI/semantikos pataisymai** įgyvendinti.
-- **Unit testai žali: 288 patikros, 0 klaidų** (`build\BimbierasTests.exe`; buvo 260).
+- **Unit testai žali: 1669 patikrų, 0 klaidų** (`build\BimbierasTests.exe`; prieš 9 ratą — 288; E2 persirašymas + nauji D2–D9 testai).
 - **DLL šviežia:** `build\dist\Bimbieras_x64.dll` (Release x64), `build.bat` žalias.
 - **GitHub:** `origin` = `https://github.com/eigulys/Bimbieras.git`, šaka `main`. **Kiekviena sesija pabaigoje commit'ina ir push'ina savo pakeitimus į `origin/main` kartu su handoff atnaujinimu** (žr. „Sesijos pabaiga“).
 - **Šios sesijos pakeitimai (8 ratas, pagal vartotojo sąrašą + `User/pataisyk1.png`):**
@@ -36,17 +45,17 @@
   8. **Assignments stulpelis 210 px** bazėje; Morph stulpelis ~526 px → snapshot X/Y laukas ~510×202 (buvo ~300×150).
   9. **Nauja plokščia tema `Source/UI/Theme.h`** (`LookAndFeel_V4` posūkis, `PluginEditor::theme_`): knob = **lankas + rodyklė** be thumb burbulo, linear slider = plona track + stačiakampis thumb, mygtukai/ComboBox/tickbox plokšti. Macro celė: knob centruotas, pavadinimas centruotas po juo, „x“ celės kampe, pasirinkto macro celė paryškinta (`MacroPanel::paint`).
   10. **CurveEditor perkeltas į PluginEditor overlay per visą langą** (siaurame Assignments stulpelyje netilptų); AssignmentPanel turi `setOnEditCurve(k)` callback.
-- **Serializacija nepakeista (v3)** — jokių naujų migracijų; min/max laukai lieka dėl legacy failų.
+- **Serializacija: v4** (nuo E2) — `min`/`max` išmesti, eilučių LED (`active`), auto cursor laukai; **v1–v3 failai nekraunami** (grąžinami į default, D6).
 - **Laukia vartotojo**: deploy (`install-admin.bat`, UAC) + **FL 2026 empiriniai testai** — sąrašas `GRILLING.md` 8 rate ir `README.md` checklist. Svarbiausi nežinomi: ar transform scale korektiškas FL native HWND'e (pelė, ComboBox/PopupMenu padėtys, repaint), letterbox priimtinumas, A1–A60 link'inimas, smoothing pojūtis.
 - **Žinomas minor lag** (iš 7 rato): armed būsena GUI mirror'uje atsinaujina ≤33 ms (30 fps).
 
 ## Naujos sesijos pradžia
 
-1. Perskaityk šio failo „9 rato būsena“ skiltį + `PLAN.md` (E0–E6 vykdymo planas) + `GRILLING.md` 8 ratą. **Pirmiausia — vartotojo E1 FL eksperimento rezultatai** (žr. aukščiau); be jų E1 nefiksuojamas, bet E2 galima tęsti susitarus.
-2. Paklausk vartotojo FL 2026 testų rezultatų (arba jie bus pateikti iškart) → taisom, kas neveikia.
+1. Perskaityk šio failo „9 rato būsena“ skiltį + `PLAN.md` (E0–E6 vykdymo planas) + `GRILLING.md` 9 ratą. **E0, E1, E2 padaryti** → tęsk nuo **E3** (curve editor galiniai taškai + globalūs presetai), tada E4 likutis (`ValueBox`, auto strip, Matrix click), E5 (tema/logo/760×760/aspect-snap), E6.
+2. E6 metu reikės vartotojo FL 2026 testų (`PLAN.md` E6 checklist) + deploy (`install-admin.bat`).
 3. **SDK iš naujo netyrinėti** — faktai `SDK-RESEARCH*.md` + `FL-NATIVE-PLUGIN-MANUAL.md`.
 4. Leidimų neklausinėti — tik sprendimų neaiškumai (vartotojo nurodymas).
-5. Prieš bet kokį „veikia“ tvirtinimą: `build.bat` + `build\BimbierasTests.exe` (**288 patikros** turi būti žali).
+5. Prieš bet kokį „veikia“ tvirtinimą: `build.bat` + `build\BimbierasTests.exe` (**1669 patikrų** turi būti žali).
 6. **Sesijos pabaigoje — privalomas GitHub atnaujinimas** (commit + push `origin/main`) kartu su šio failo atnaujinimu; tvarka žemiau „Sesijos pabaiga“.
 
 ## Kas tai per projektas
@@ -57,8 +66,8 @@
 
 1. `HANDOFF.md` — šis failas.
 2. **`FL-NATIVE-PLUGIN-MANUAL.md`** — manualas kitiems FL native plugin projektams (toolchain, SDK faktai, spąstai, workflow).
-3. `GRILLING.md` — visi sprendimai, **8 ratai**. Naujų scope klausimų tvarka: frontier ratai, `Taip` = priima rekomendaciją.
-4. `ARCHITECTURE.md` — architektūra (§3.3 UI, §4 parametrai, §5 v3, §7.1/§7.2 UX, §8 rizikos).
+3. `GRILLING.md` — visi sprendimai, **9 ratai** (9 rate = `PLAN.md` D1–D13 + E1/E2 rezultatai). Naujų scope klausimų tvarka: frontier ratai, `Taip` = priima rekomendaciją.
+4. `ARCHITECTURE.md` — architektūra (§3.3 UI, §4 parametrai, §5 v4, §7.1/§7.2 UX, §8 rizikos).
 5. `SDK-RESEARCH.md`, `SDK-RESEARCH-GENERATOR.md` — SDK faktai su citatomis.
 6. `README.md` — build/diegimas/naudojimas (LT, atnaujintas 2026-12-09).
 7. `PROJECT.md` — pradinė užduotis.
@@ -98,12 +107,12 @@ Vartotojo nurodymas (2026-12-09): kita sesija turi žinoti apie GitHub ir **atna
 
 ## Kodo žemėlapis
 
-- `Source/Bridge/BimbierasPlugin.*` — `TCPPFruityPlug` posūkis; `FPD_WindowMinMax` naudoja `PluginEditor::kMin*`/`kMax*`; `GetName(FPN_OutCtrl)` → **„A%d“**; `NewTick`→`OnControllerChanged`; `uiShowParamMenu`, `uiEditorResized`, `uiCommand`.
+- `Source/Bridge/BimbierasPlugin.*` — `TCPPFruityPlug` posūkis; `FPD_WindowMinMax` naudoja `PluginEditor::kMin*`/`kMax*`; `GetName(FPN_OutCtrl)` → **„A%d“**, `GetName(FPN_Param)` → visi 10 macro vardai (D2); `NewTick`→`OnControllerChanged`; `voiceNote_[kVoiceSlots]` → `engine_.releaseNote()` per `Voice_Release/Kill` (D4); `uiShowParamMenu`, `uiEditorResized`, `uiCommand`; E1 diagnostikos toggle'ai `BIMBIERAS_DEBUG_LOG`/`BIMBIERAS_REASSERT` (abu 0).
 - `Source/Bridge/PluginParams.h` — indeksai; `outNumber(i)=i+1` (A1–A60).
-- `Source/Engine/` — `Capacity.h` (10/12/25/60, `kMatrixSide=5`, `kMaxSmoothingMs=3000`); `StateTypes.h` (POD, `Settings.morphView`, `State.armedScene`); `Engine.*` — **X/Y cursor glide** (`morphTargetX_/Y_`, `morphGlide_`, `cancelMorphGlide`), instant Out recompute, SPSC ring, MPSC inputs, seqlock mirror, timed recall/note morph; `MorphSurface.*` (Delaunay + matrix); `Curve.*`.
-- `Source/State/Persistence.*` — **v3 be pakeitimų** (min/max laukai lieka legacy failams).
-- `Source/UI/` — **`Theme.h` (nauja plokščia tema)**; `PluginEditor` (**`content_` + vienodas scale**, `layoutBase()`, CurveEditor overlay, top bar); `MacroPanel` (lankas+rodyklė per temą, centruoti label'ai, „x“ kampe, celės highlight); `AssignmentPanel` (be collapse/min/max, **kreivės miniatiūra**, A# combo, `setOnEditCurve`); `OutPanel` (**viršutinė juosta, „Assignment points“**); `MorphPanel` (NoTextBox, sulygiuoti Load A/B); `SnapshotPanel` (Free/Matrix, Delete dešinėje); `NotesPanel`; `CurveEditor`; `MenuSlider.h` (RMB).
-- `Tests/EngineTests.cpp` — **288 patikros**; `setupSquareSurface` helper; `testSmoothingAndStandby`/`testSmoothing3s` ant X/Y glide'o; **`testRealtimeMacroFaderRecall`** (macro/fader instant + glide perėmimas).
+- `Source/Engine/` — `Capacity.h` (10/12/25/60, `kMatrixSide=5`, `kMaxSmoothingMs=3000`, `kMaxNoteStack=128`, `kNoteRingSize=64`, `kInitialOuts=12`); `StateTypes.h` (POD, `Assignment{out,curve,pointCount,active,points}` be min/max, `Settings.morphView` + auto laukai, `State.armedScene`); `Engine.*` — **X/Y cursor glide** (`morphTargetX_/Y_`, `morphGlide_`, `cancelMorphGlide`), **autonomous ball** (`tickAutoBall`, `ballX_/Y_/DirX_/DirY_`, D9), **note stack** (`noteStack_`, `noteOnRing_`, `noteOffMask_[2]`, `startNoteMorph`, D4), Out recompute su **freeze** (D3), SPSC command ring, MPSC inputs, seqlock mirror, timed/instant recall; `MorphSurface.*` (Delaunay + matrix); `Curve.*`.
+- `Source/State/Persistence.*` — **v4**: eilučių `active`, be `min`/`max`, settings auto laukai; `treeToState` leidžia **tik version == 4** (kita → false → default).
+- `Source/UI/` — **`Theme.h` (plokščia tamsi tema; 9 rato perdirbimas į FL metal/orange — E5)**; `PluginEditor` (**`content_` + vienodas scale**, `layoutBase()`, CurveEditor overlay, top bar); `MacroPanel` (**10 rankenėlių visada, LED aktyvatorius `SetMacroActive`, be „+"/„x"** — LED grafika laukia E4/E5); `AssignmentPanel` (**12 fiksuotų eilučių, LED `SetAssignActive`, miniatiūra be min/max, be „+"/„x"**); `OutPanel` (**viršutinė juosta, „Assignment points“**); `MorphPanel` (NoTextBox, sulygiuoti Load A/B; auto strip laukia E4); `SnapshotPanel` (Free/Matrix, Delete dešinėje; Matrix click/žymeklio slėpimas — E4); `NotesPanel` (slideriai, ValueBox — E4); `CurveEditor` (galinių taškų Y drag + presetai — E3); `MenuSlider.h` (RMB).
+- `Tests/EngineTests.cpp` — **1669 patikrų**; helperiai `bindRow` / `setMacroActive` / `setSettings` / `setupSquareSurface`; nauji: `testFreezeSemantics` (D3), `testNoteStack` (D4), `testMatrixInstantRecall` + `testMatrixView` be šuolio (D5), `testAutoBall` (D9), `testInvertedCurve`/`testCurvePoints` endpoint Y (D7), `testLegacyVersionsRefused` (v4 → default); `testSmoothingAndStandby`/`testSmoothing3s` ant X/Y glide'o; `testRealtimeMacroFaderRecall`.
 - `SDK/`, `CMakeLists.txt` (`/utf-8`), `cmake/Deploy.cmake`.
 
 ## Bendravimas

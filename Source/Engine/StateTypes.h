@@ -11,12 +11,14 @@ struct CurvePoint {
     float x = 0.f, y = 0.f;
 };
 
+// One assignment row (round 9, D2/D3/D6): 12 fixed rows per macro, each pre
+// bound to A(row+1). `active` is the row LED; min/max are gone - the transfer
+// curve (including its free endpoints) defines the whole range.
 struct Assignment {
     int   out   = 0;
-    float min   = 0.f;
-    float max   = 1.f;   // max < min is allowed (inverted range, R2-Q3)
     int   curve = 0;
     int   pointCount = 0;                 // 0 = pure preset formula (v1 compatible)
+    bool  active = false;
     CurvePoint points[kMaxCurvePoints] = {};
 };
 
@@ -35,6 +37,12 @@ struct Settings {
     int   gridDivisions = 12;    // stage 2d, 2..32
     bool  gridSnap      = true;  // stage 2d
     int   morphView     = 0;     // 0 = free X/Y placement, 1 = fixed 5x5 matrix
+
+    // Autonomous X/Y cursor (round 9, D9) - transient physics lives in Engine.
+    bool  autoMorphOn = false;
+    float autoSpeed   = 0.25f;   // units/second, 0.05..2
+    float autoInertia = 0.5f;    // 0..1 direction smoothing (0 = hard bounce)
+    float autoSpin    = 0.f;     // -180..180 degrees added per bounce
 };
 
 // Full plugin state. POD, fixed arrays — the audio thread owns this copy;
@@ -84,17 +92,15 @@ inline void matrixSnapshotPos(int slot, float& x, float& y)
 
 enum class CmdType : uint8_t {
     SetFaderAB,        // a = A slot, b = B slot; -1 = keep. Scene load rule R2-Q6
-    AddMacro,          // activates the lowest free macro slot
-    RemoveMacro,       // a = slot; clears its assignments
+    SetMacroActive,    // a = macro slot, x = 0/1 (D2: deactivating keeps assignments + FL links)
     AddSnapshot,       // activates lowest free slot, captures current macros
     RemoveSnapshot,    // a = slot
     CaptureSnapshot,   // a = slot; overwrite with current macros
-    RecallSnapshot,    // a = slot; write snapshot into macros
-    AddAssignment,     // a = macro; appends a default assignment
-    RemoveAssignment,  // a = macro, b = assignment index
-    SetAssignment,     // a = macro, b = assignment index; out/x(min)/y(max)/curve
+    RecallSnapshot,    // a = slot; write snapshot into macros (instant in Matrix, D5)
+    SetAssignActive,   // a = macro, b = row, x = 0/1 (row LED, D2/D3)
+    SetAssignment,     // a = macro, b = row index; out/curve
     AddOut,            // activates the lowest free out slot
-    RemoveOut,         // a = slot; clears assignments targeting it
+    RemoveOut,         // a = slot; rows targeting it deactivate (curve kept)
     SetOutCount,       // a = count; outs 1..a active (sequential), rest cleared
     SetArmScene,       // a = -1 disarm, 0 arm Load A, 1 arm Load B
     SetSettings,       // settings field

@@ -46,7 +46,7 @@ Rezultatas: `build/dist/Bimbieras_x64.dll` (Ninja) arba `build/Release/Bimbieras
 build\BimbierasTests.exe
 ```
 
-(variklis: mapping suma/clamp, kreivės + laužtinės, snapshotai + sklandus recall, scenos + armed Load A/B, notų morph, morph paviršius + matricos režimas, nuoseklus point skaičius, smoothing 0–3000 ms tik X/Y morph, macro/fader real-time, talpos 10/12/25/60, trynimas, serializacija v3 + v1/v2 migracija; be FL Studio ir GUI). **288 patikros.**
+(variklis: mapping suma/clamp, **freeze semantika** (D3), kreivės + laužtinės su laisvais galiniais taškais (D7), snapshotai + sklandus/instant recall (D5), scenos + armed Load A/B, **note stack** (D4), morph paviršius + matricos režimas, **autonominis X/Y kamuoliukas** (D9), nuoseklus point skaičius, LED aktyvatoriai (D2), smoothing 0–3000 ms tik X/Y morph, macro/fader real-time, talpos 10/12/25/60, serializacija **v4** + legacy (v1–v3) atmetimas → default; be FL Studio ir GUI). **1669 patikrų.**
 
 UI peržiūra **be FL Studio** (dev-only įrankis, `Tests/UiPreview.cpp`):
 
@@ -75,16 +75,25 @@ Tada FL Studio: **Options → Manage plugins → Find plugins** (su „Verify pl
 1. Užkrauk **Bimbieras** į Channel Rack kaip instrumentą (arba į Patcher).
 2. Dešinys klavišas ant bet kurio taikinio parametro (VST ar native) → **Link to controller → Internal controller → Bimbieras → A1…A60**.
 3. Bimbieras UI (viršutinė juosta + **Macro**, **Assignments**, **Morph** sekcijos):
-   - **Macro rankenėlės** (pradžioje 4, „+“ iki 10) — numatytasis priskyrimas **Macro i → A i+1**. Rankenėlė = lankas + rodyklė (be burbulo), pavadinimas centruotas po ja, „x“ kampe. **RMB ant rankenėlės** → standartinis FL meniu (Link to controller / Create automation clip / Edit events) — taip parametrai automatizuojami tiesiogiai iš channel rack.
-   - **Assignment points** (viršutinė juosta) — skaičiaus langelis su up/down rodyklėmis ir rankiniu įvedimu: nustato aktyvių point'ų kiekį N (A1..N, nuosekliai). Sumažinus kiekį, nutraukiami FL link'ai į pašalintus point'us.
-   - **Assignments** — pasirinktam macro: point selector (**A#**), **kreivės miniatiūra** (efektyvi perdavimo forma), „...“ ir „x“; „+“ iki 12 priskyrimų. Min/Max sliderių nebėra — diapazoną formuoja pati kreivė. **„...“ mygtukas** atidaro kreivių redaktorių per visą langą: lūžio taškai (iki 16), click = pridėti, drag = judinti, double-click = trinti; **Grid** toggle + dalijimų skaičius (numatytasis 12, abi ašys). Kreivės formos presetų nebėra — viena laisvai redaguojama kreivė.
-   - **Snapshots / Morph** (pradžioje 4, „+“ iki **25**) — du vaizdavimo režimai: **Free** (laisvai tempomi node'ai 2D lauke) arba **Matrix** (fiksuota 5×5 gardelė, S1 viršuje kairėje … S25 apačioje dešinėje). Abu režimai naudoja tą patį X/Y morph; perjungus vaizdą, macro padėtys perskaičiuojamos tame pačiame žymeklio taške. Tempk **žymeklį** (crosshair), kad interpoliuotum macro (Delaunay). **Paspaudimas ant snapshot** = pasirinkti + sklandus morph į jį (per MorphTime). **„+“** = naujas snapshot iš esamų macro; **„Save to...“** = įrašyti esamas padėtis į pasirinktą snapshotą; **„Update“** = perrašyti pasirinktą; **Delete** = trinti.
+   - **Macro rankenėlės** — **visi 10 langelių visada matomi**; kiekvieno langelio kampinis **LED įjungia/išjungia macro** (starte aktyvūs M1 ir M2). Išjungtas macro **išlaiko priskyrimus ir FL link'us** ir lieka judinamas (reikšmė saugoma), signalo tiesiog nesiunčia. Numatytasis priskyrimas: **eilutė k → A(k+1)** (A1…A12). Rankenėlė = lankas + rodyklė, pavadinimas po ja. **RMB ant rankenėlės** → standartinis FL meniu (Link to controller / Create automation clip / Edit events) — taip parametrai automatizuojami tiesiogiai iš channel rack.
+   - **Assignment points** (viršutinė juosta) — skaičiaus langelis su up/down rodyklėmis ir rankiniu įvedimu: nustato aktyvių point'ų kiekį N (A1..N, nuosekliai; **pradžioje 12**). Sumažinus kiekį, nutraukiami FL link'ai į pašalintus point'us, o į juos taikiusios eilutės išsijungia (kreivė lieka).
+   - **Assignments** — pasirinktam macro: **12 fiksuotų eilučių visada** (jokių „+"/„x"): point selector (**A#**), **kreivės miniatiūra** ir **LED**, kuris įjungia/išjungia eilutę. Išjungus **vienintelę** aktyvią eilutę, taškas **nenukrenta į 0 — lieka ties paskutine reikšme** (freeze); įjungus pritaikoma esama skaičiuojama reikšmė. Min/Max sliderių nebėra — visą diapazoną (įskaitant invertavimą) formuoja pati kreivė. **„...“ mygtukas** atidaro kreivių redaktorių per visą langą: lūžio taškai (iki 16), click = pridėti, drag = judinti, double-click = trinti; **Grid** toggle + dalijimų skaičius (numatytasis 12, abi ašys). Kreivės formos presetų nebėra — viena laisvai redaguojama kreivė.
+   - **Snapshots / Morph** (pradžioje 4, „+“ iki **25**) — du vaizdavimo režimai: **Free** (laisvai tempomi node'ai 2D lauke) arba **Matrix** (fiksuota 5×5 gardelė, S1 viršuje kairėje … S25 apačioje dešinėje). Abu režimai naudoja tą patį X/Y morph; **perjungus vaizdą macro padėtys nekeičiamos** (pakeičiasi tik tai, ką toliau duoda žymeklio/natos judesys naujame išdėstyme). Tempk **žymeklį** (crosshair), kad interpoliuotum macro (Delaunay). **Paspaudimas ant snapshot** = pasirinkti + morph į jį: **Free** režime sklandus (per MorphTime), **Matrix** režime — **instant**. **„+“** = naujas snapshot iš esamų macro; **„Save to...“** = įrašyti esamas padėtis į pasirinktą snapshotą; **„Update“** = perrašyti pasirinktą; **Delete** = trinti.
    - **Morph A - B (scenos)** — **„Load A“ / „Load B“** mygtukai: paspausk (armed), tada paspausk snapshotą morph lauke arba pagrok natą — snapshotas įkraunamas į tą sceną, mygtukas pats deaktyvuojasi. Antras paspaudimas = atšaukti. Faderis interpoliuoja A↔B. Octatrack taisyklė: krovimas į **neaktyvią** sceną (faderio svoris 0) tik paruošia; į **aktyvią** — instant šuolis. RMB ant Load A/B → automatizacija.
-   - **Note trigger** — nata `Base` → snapshot S1, `Base+1` → S2 ir t.t. (tik savo kanalo notos: piano roll / live keyboard). **Velocity→time**: ON = žemas velocity → ilgesnis morph (Min…Max ms), OFF = fiksuotas Time. „Last:“ rodo paskutinę gautą natą + velocity (patikrinti C5=MIDI60). Jei armed Load A/B — nata įkrauna sceną, ne morph. Notos Patcher'yje: „From FL Studio“ **Events** jungtis į Bimbieras.
+   - **Note trigger** — nata `Base` → snapshot S1, `Base+1` → S2 ir t.t. (tik savo kanalo notos: piano roll / live keyboard). **Natų stekas**: aktyvių natų seka laikoma steko tvarka — naujausia nata valdo morphą, **papusčius naujausią natą grįžtama prie naujausios likusios natos su jos own morph laiku**, o užvėrus paskutinę natą pozicija **lieka** (nekrenta). **Velocity→time**: ON = žemas velocity → ilgesnis morph (Min…Max ms), OFF = fiksuotas Time. „Last:“ rodo paskutinę gautą natą + velocity (patikrinti C5=MIDI60). Jei armed Load A/B — nata įkrauna sceną, ne morph. Notos Patcher'yje: „From FL Studio“ **Events** jungtis į Bimbieras.
    - **Smoothing (ms)** — glodinamas **tik X/Y morph žymeklis**, 0 = išjungta, **max 3000 ms**. Macro rankenėlės ir A/B faderis veikia **realiu laiku** (be glodinimo); jie taip pat iškart perima valdymą iš vykstančio glide'o.
    - **Lango dydis** — keičiamas **proporcingai**: visas UI scale'inamas vienodai (tempk kraštą arba kampinį gripperį apačioje dešinėje). Jei FL langas kitokio kraštinių santykio, turinys centruojamas su paraštėmis, neištempiamas.
 4. Keli macro gali maitinti tą patį point'ą — indėliai **sumuojami** ir apribojami [0, 1].
 5. Automatizuojami parametrai (15): Macro 1..10, Morph X, Morph Y, AB Fader, Scene A Load, Scene B Load. RMB ant atitinkamų valdiklių → FL meniu (Morph X/Y — per RMB ant morph paviršiaus).
+
+## Žinoma FL riba: channel rack „Link to controller" override
+
+FL 2026 **channel rack**'e, kai po „Link to controller" į Bimbieras point'ą (A1…A60) **rankiai pajudini patį taikinio knob'ą**, taikinys nustoja sekti macro: link'as meniu vis dar rodomas, bet nieko nebeveikia, kol link'as neatnaujintas (*Assignment to controller* → „Apply") arba projektas neužkrautas. Tai FL globalaus link manageriaus „manual override" būsena — **ne įskiepio klaida**:
+
+- Tas pats builds **Patcher'yje** veikia normaliai (po rankinio tweak'io target vėl sujudą kitu macro judesiu).
+- Diagnostika (E1) patvirtino, kad įskiepis siunčia `OnControllerChanged` toliau, ir net periodinis persiuntimas kas 250 ms channel rack'e nepadeda; SDK neturi API link'ui perarmuoti.
+
+**Workaround:** laikyk taikinius **Patcher'yje**, kur valdai parametrus knob'ais, arba channel rack'e nepajudink pririštų knob'ų rankiai (koreguok per Bimbieras macro / kreivės galinius taškus); jei jau pajudinai — atidaryk link'ą ir paspausk „Apply."
 
 ## Checklist (empiriniai testai FL Studio 2026)
 
@@ -97,7 +106,7 @@ Pagrindinės funkcijos vartotojo **patvirtintos veikiančiomis** (2026-12-08). 2
 - [ ] **Assignments be min/max**: A# + kreivės miniatiūra + „...“ + „x“; siauras stulpelis, morph laukas didelis; sekcijų sutraukimo nebėra.
 - [ ] **Load A/B** sulygiuoti su faderio kraštais; faderis be skaitinio langelio.
 - [ ] **Knob'ai**: lankas + rodyklė, centruoti pavadinimai, „x“ kampe; pasirinkto macro celė paryškinta.
-- [ ] **Snapshotai 25**: Free/Matrix perjungimas; paspaudimas = sklandus recall; Save to.../Update/+; .flp v2→v3 migracija (26–32 apkerpami).
+- [ ] **Snapshotai 25**: Free/Matrix perjungimas (macro nebešuoliuoja); paspaudimas = sklandus recall Free, instant Matrix; Save to.../Update/+; **.flp su senesne nei v4 versija → default būsena** (D6).
 - [ ] **Load A/B armed** srautas: snapshot paspaudimas arba nata įkrauna sceną; mygtukas deaktyvuojasi.
 - [ ] **Mojibake** pašalintas (ASCII + `/utf-8`): „Assignments - Macro N“, „Morph A - B“.
 - [ ] Notų mapping „Last:“, velocity→morph; Patcher Events; standby ~0% CPU; HiDPI.
@@ -105,6 +114,8 @@ Pagrindinės funkcijos vartotojo **patvirtintos veikiančiomis** (2026-12-08). 2
 ## Roadmap
 
 2a–2d + UX pataisymai **įgyvendinti** (2026-12-08/09): A/B scenos, natų triggeris + velocity morph, morph paviršius (Free/Matrix), kreivių redaktorius + grid, RMB meniu, proporcingas lango dydis, Assignment points spinbox, Load A/B armed, smoothing tik X/Y morph, švarus knob/assignment layout. Liko: empiriniai FL testai (aukščiau), slide notes bonus testas (R5-Q3).
+
+**9 ratas (2026-12-15, `PLAN.md` E0–E6):** E0 baseline, E1 link diagnostika (išvada — FL channel rack riba, žr. „Žinoma FL riba"), **E2** — engine semantika + serializacija v4 (LED aktyvatoriai, freeze, natų stekas, Matrix instant recall, laisvi kreivės galiniai taškai, autonominis X/Y kamuoliukas variklyje) + Macro/Assignment panelių perėjimas prie fiksuotų eilučių su LED. **Laukia:** E3 (kreivės galiniai taškai editoriuje + globalūs presetai), E4 likutis (`ValueBox`, auto cursor valdikliai UI, Matrix click/žymeklio slėpimas), E5 (FL metal/orange tema, logo, 760×760 aspect-snap), E6 (FL checklist, deploy, dokumentai).
 
 ## Atribucijos
 

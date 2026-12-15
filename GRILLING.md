@@ -585,4 +585,27 @@ Vartotojas: „Funkciškai kol kas viskas atrodo gerai, laikome jog pagrindinės
 3. Smoothing: lėtas X/Y glide'as; macro/fader instant; glide'o perėmimas sukant rankenėlę.
 4. Assignments miniatiūros + „...“ per visą langą; Load A/B lygiuotė; knob įskaitomumas.
 
+---
+
+# 9 ratas — GUI perdirbimas + semantikos pataisymai (2026-12-14/15)
+
+Šaltinis: `User/Next.md` + `User/Naujas GUI ir jopataisymai.png` + vartotojo klaimų sąrašas. Sprendimai priimti frontier baru (visi „Taip", 2026-12-14) ir užfiksuoti **`PLAN.md` „Užfiksuoti sprendimai" D1–D13** (ten pat E0–E6 vykdymo planas). Šioje vietoje — tik rezultatai, kad 1–8 ratų istorija liktų nepakitusi.
+
+**Sprendimai (detalės `PLAN.md`):** D1 FL metal/orange tema (`#f58223`) • D2 12 fiksuotų eilučių su LED aktyvatoriais, be „+"/„x", M1/M2 starte aktyvūs, deaktyvacija išsaugo priskyrimus ir FL link'us • D3 mute = freeze • D4 note stack („last active note") • D5 Matrix instant recall + paslėptas žymeklis, peržiūros keitimas nekeičia macro • D6 serializacija v4 be min/max, v1–v3 → default • D7 kreivės galinių taškų Y laisvas • D8 globalūs kreivių presetai ≤99 `%APPDATA%\Bimbieras` • D9 autonominis X/Y kamuoliukas (Speed/Spin/Inertia) • D10 760×760 + aspect-snap resize (be letterbox) • D11 SVG logo • D12 channel rack link praradimas • D13 default 12 point'ų.
+
+## E1 rezultatas (2026-12-15) — D12 = dokumentuota FL riba
+
+Vartotojo FL 2026 testai su `BIMBIERAS_REASSERT=1` build'u:
+- **Channel rack:** rankiškai pajudinus link'o target knob'ą, taikinys nustoja sekti macro ir **reassert nepadeda** (kas 250 ms siunčiamas `OnControllerChanged` ignoruojamas). Link'as „Assignment to controller" lange lieka matomas; **nieko nekeitus paspaudus „Apply" ryšys atsistato**.
+- **Patcher:** tas pats build'as veikia — target per ≤250 ms grįžta į macro poziciją.
+
+Įrodyta: kaltas ne įskiepio event'ų kelias, o FL channel rack link manageriaus „manual override" būsena. SDK neturi link perarmavimo API (`SDK-RESEARCH*` + `fp_plugclass.h`: tik `FHD_KillIntCtrl`), todėl fix'o plugin'e nėra. **Sprendimas:** toggle'ai grąžinti į 0 (kodas lieka diagnostikai), riba aprašyta `README.md` („Žinoma FL riba") su workaround'ais: Patcher, nejudinti pririštų knob'ų rankiai, arba per-Apply link'e.
+
+## E2 rezultatas (2026-12-15) — engine + v4 ĮGYVENDINTA
+
+`build.bat` žalias; `BimbierasTests.exe` **1669 patikros / 0 klaidų** (buvo 288 — persirašyta pagal naują semantiką + D2–D9 testai); `BimbierasPreview.exe` renderinasi (`User/ui-check-r9-e2-760.png`, `-r9-e2-1140.png`).
+
+Padaryta: `kInitialOuts=12` + `Assignment.active` be min/max + `Settings.auto*` + `SetMacroActive`/`SetAssignActive` komandos (D2/D6/D9/D13); `recompute` freeze (D3); note stack + `releaseNote` per `Voice_Release/Kill` (D4); Matrix instant recall, peržiūros keitimas be macro šuolio, evaluate tik Free režime (D5); kreivės galinių taškų Y laisvas (D7); autonominis kamuoliukas su spin/inertia (D9); serializacija **v4**, v1–v3 atmetami → default (D6); `GetName(FPN_Param)` rodo visus 10 macro (D2). Kartu su E2 atlikta dalis E4: `MacroPanel` (10 visada, LED, be „+"/„x") ir `AssignmentPanel` (12 fiksuotų eilučių, LED, miniatiūra be min/max) — LED grafika, `ValueBox`, auto strip, Matrix click ir visa tema/layout lieka **E3/E4/E5**.
+
+
 

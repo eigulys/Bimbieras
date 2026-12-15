@@ -166,11 +166,9 @@ void PluginEditor::timerCallback()
     cached_ = s;
     std::memcpy(cachedOuts_, outs, sizeof(outs));
 
-    if ((s.macroActive & (1u << selectedMacro_)) == 0) {
-        const int first = firstActiveSlot(s.macroActive, kMaxMacros);
-        if (first >= 0 && first != selectedMacro_)
-            selectMacro(first);
-    }
+    // All 10 macro cells stay visible and selectable, active or not (D2).
+    if (selectedMacro_ < 0 || selectedMacro_ >= kMaxMacros)
+        selectedMacro_ = 0;
 
     macroPanel_.refresh(s);
     outPanel_.refresh(s);

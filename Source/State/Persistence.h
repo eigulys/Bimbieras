@@ -8,7 +8,8 @@
 
 namespace bimbieras::persistence {
 
-constexpr int kStateVersion = 3;   // v1/v2 still load; missing fields -> defaults
+constexpr int kStateVersion = 4;   // v4: 12 fixed rows + LED masks, no min/max,
+                                   // auto-cursor settings; v1-v3 load as default (D6)
 
 juce::ValueTree stateToTree(const State& s);
 bool treeToState(const juce::ValueTree& tree, State& out);

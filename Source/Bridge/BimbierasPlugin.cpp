@@ -83,7 +83,6 @@ BimbierasPlugin::BimbierasPlugin(int Tag, TFruityPlugHost* Host)
 {
     Info = &gPluginInfo;
     engine_.init(makeDefaultState());
-    macroMaskMirror_.store(engine_.macroMask(), std::memory_order_relaxed);
     outMaskMirror_.store(engine_.outMask(), std::memory_order_relaxed);
     paramMirror_[ParamSceneALoad].store(static_cast<float>(engine_.sceneA() + 1), std::memory_order_relaxed);
     paramMirror_[ParamSceneBLoad].store(static_cast<float>(engine_.sceneB() + 1), std::memory_order_relaxed);
@@ -253,10 +252,12 @@ void _stdcall BimbierasPlugin::GetName(int Section, int Index, int Value, char* 
     Name[0] = '\0';
     switch (Section) {
         case FPN_Param: {
-            if (isMacroParam(Index)) {
-                if (macroMaskMirror_.load(std::memory_order_relaxed) & (1u << Index))
-                    std::snprintf(Name, 256, "Macro %d", Index + 1);
-            } else {
+            // All 10 macro params are permanent now (D2): an inactive macro is
+            // still linkable/automatable, it just emits nothing, so its name
+            // stays visible and existing FL links survive a toggle.
+            if (isMacroParam(Index))
+                std::snprintf(Name, 256, "Macro %d", Index + 1);
+            else {
                 switch (Index) {
                     case ParamMorphX:     std::snprintf(Name, 256, "Morph X"); break;
                     case ParamMorphY:     std::snprintf(Name, 256, "Morph Y"); break;
@@ -357,7 +358,6 @@ void _stdcall BimbierasPlugin::NewTick()
     syncParamMirror(ParamMorphY, engine_.morphY());
     syncParamMirror(ParamSceneALoad, static_cast<float>(engine_.sceneA() + 1));
     syncParamMirror(ParamSceneBLoad, static_cast<float>(engine_.sceneB() + 1));
-    macroMaskMirror_.store(engine_.macroMask(), std::memory_order_relaxed);
     outMaskMirror_.store(engine_.outMask(), std::memory_order_relaxed);
 
     uint32_t internal = engine_.takeInternalMacroMask();
@@ -415,25 +415,33 @@ TVoiceHandle _stdcall BimbierasPlugin::TriggerVoice(PVoiceParams VoiceParams, in
         BIM_LOG("TriggerVoice handle=%d note=%d vel=%d\n", (int)handle, note, vel);
         lastNote_.store(note, std::memory_order_relaxed);
         lastVel_.store(vel, std::memory_order_relaxed);
+        voiceNote_[handle - 1].store(note, std::memory_order_relaxed);
         engine_.triggerNote(note, vel);
     } else {
         BIM_LOG("TriggerVoice handle=%d (no VoiceParams)\n", (int)handle);
+        voiceNote_[handle - 1].store(-1, std::memory_order_relaxed);
     }
     return handle;
 }
 
+// Note-off feeds the engine's note stack (D4): releasing the newest held note
+// retriggers the previous one, releasing the last one holds the position.
 void _stdcall BimbierasPlugin::Voice_Release(TVoiceHandle Handle)
 {
     BIM_LOG("Voice_Release handle=%d\n", (int)Handle);
-    if (Handle >= 1 && Handle <= kVoiceSlots)
+    if (Handle >= 1 && Handle <= kVoiceSlots) {
         voiceSlots_[Handle - 1].clear(std::memory_order_release);
+        engine_.releaseNote(voiceNote_[Handle - 1].load(std::memory_order_relaxed));
+    }
 }
 
 void _stdcall BimbierasPlugin::Voice_Kill(TVoiceHandle Handle)
 {
     BIM_LOG("Voice_Kill handle=%d\n", (int)Handle);
-    if (Handle >= 1 && Handle <= kVoiceSlots)
+    if (Handle >= 1 && Handle <= kVoiceSlots) {
         voiceSlots_[Handle - 1].clear(std::memory_order_release);
+        engine_.releaseNote(voiceNote_[Handle - 1].load(std::memory_order_relaxed));
+    }
 }
 
 // --- UI API (GUI thread) ---
@@ -492,10 +500,6 @@ bool BimbierasPlugin::uiCommand(const Command& c)
             PlugHost->Dispatcher(HostTag, FHD_NamesChanged, 0, FPN_OutCtrl);
             break;
         }
-        case CmdType::AddMacro:
-        case CmdType::RemoveMacro:
-            PlugHost->Dispatcher(HostTag, FHD_NamesChanged, 0, FPN_Param);
-            break;
         default:
             break;
     }

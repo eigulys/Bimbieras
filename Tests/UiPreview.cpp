@@ -75,16 +75,22 @@ static void populate(BimbierasPlugin& plugin)
     plugin.uiSetMacro(1, 0.65f);
     plugin.uiSetMacro(2, 0.10f);
     plugin.uiSetMacro(3, 0.85f);
+    for (int m = 0; m < 4; ++m) {
+        Command mac;
+        mac.type = CmdType::SetMacroActive;
+        mac.a = m;
+        mac.x = 1.f;
+        plugin.uiCommand(mac);
+    }
+    // Rows are pre-bound to A1..A12 (D2); switch a few LEDs on for the shot.
     for (int k = 0; k < 4; ++k) {
         Command c;
-        c.type = CmdType::AddAssignment;
+        c.type = CmdType::SetAssignActive;
         c.a = 0;
+        c.b = k;
+        c.x = 1.f;
         plugin.uiCommand(c);
     }
-    Command n;
-    n.type = CmdType::SetOutCount;
-    n.a = 9;
-    plugin.uiCommand(n);
     for (int i = 0; i < 8; ++i)
         plugin.NewTick();
 }

@@ -14,7 +14,7 @@
 ## Aplinka ir komandos (iš HANDOFF)
 
 - Build: `build.bat` (vcvars64 + `chcp 65001` + official Ninja 1.13.2). Rankiniai cmake paleidimai — tik su `chcp 65001` ir `-DCMAKE_MAKE_PROGRAM` į official ninja.
-- Testai: `build\BimbierasTests.exe` (dabar 288 patikros; po E2 skaičius pasikeis — užfiksuok naują HANDOFF).
+- Testai: `build\BimbierasTests.exe` (po E2 — **1669 patikros**; anksčiau 288).
 - UI peržiūra be FL: `build\BimbierasPreview.exe` → PNG **visada nauju failo vardu** (pvz. `User/ui-check-r9-760.png`), nes media cache grąžina pasenusį vaizdą perrašytam failui.
 - Diegimas: `install-admin.bat` (UAC, vartotojas). Po DLL pakeitimo FL instanciją pašalinti ir iš naujo įkelti arba restartuoti FL. DLL privalo būti su `Plugin.nfo`.
 - Git: sesijos pabaigoje commit + push `origin/main` kartu su HANDOFF atnaujinimu; **no force push**.
@@ -62,6 +62,14 @@ Faktai: mūsų kode nėra kelio, kuris nutrauktų link'ą pajudinus target (`FHD
 
 **Priėmimas:** log/toggle veikia, testai žali, FL eksperimentų rezultatas užfiksuotas HANDOFF; fix arba dokumentuota riba.
 
+### E1 rezultatas (2026-12-15, vartotojo FL 2026 testai) — ✅ UŽDARYTA su D12 fallback
+
+`REASSERT=1` (build iš HEAD, `install-admin.bat`):
+- **Channel rack:** po rankinio target knob pajudinimo macro vis tiek **neregistruoja** target'o — net ir nuolatinis kas 250 ms `OnControllerChanged` persiuntimas. „Assignment to controller" langas rodo link'ą; **nic nekeitus paspaudus „Apply", ryšys atsistato**.
+- **Patcher:** tas pats build'as veikia — pajudinus target knob'ą, reassert per ≤250 ms grąžina jį į macro poziciją (be reassert'ui tai irgi įvykduotų kitą macro judesį).
+
+Išvada: siuntimo kelias kode tvarkingas (įrodo Patcher), problema — FL channel rack link manageriaus vidinė „manual override" būsena. SDK neturi jokios API link'ui perarmuoti (tik `FHD_KillIntCtrl`), todėl fix'o plugin'e nėra. **Sprendimas:** `BIMBIERAS_REASSERT`/`BIMBIERAS_DEBUG_LOG` grąžinti į `0` (kodas lieka diagnostikai), D12 riba dokumentuojama `README.md` + `HANDOFF.md` (workaround: Patcher, arba nejudinti pririšto knob'o, arba per-Apply link'e).
+
 ## E2 — Engine + serializacija v4 (branduolio semantika)
 
 **Agentas: `general-purpose`, effort: medium** (jei vykdytojas silpnesnis — high; čia delicate threading, bet visi žingsniai apibrėžti).
@@ -94,6 +102,10 @@ Failai: `Source/Engine/Capacity.h`, `StateTypes.h`, `Engine.h/.cpp`, `Source/Sta
 8. **Testai**: pataisyk esamus (min/max, Add/Remove komandos); pridėk: note stack retrigger ON/OFF + empty hold; freeze semantika; matrix instant recall + view switch be šuolio; kamuoliuko ribos [0,1] + spin keičia kryptį + standby OFF; endpoint Y išsaugomas ir invertuota kreivė `applyCurvePoints(0)=1, (1)=0`; v4 roundtrip su active mask'ais; v3 medis → default.
 
 **Priėmimas:** `build.bat` žalias; visi testai žali (naujas skaičius); audio gija be heap/lock; standby testas ~0%.
+
+### E2 rezultatas (2026-12-15) — ✅ ĮGYVENDINTA
+
+`build.bat` žalias; `BimbierasTests.exe` **1669 patikros / 0 klaidų** (buvo 288 — persirašyta pagal naują semantiką + D2–D9 testai); `BimbierasPreview.exe` renderinasi (`User/ui-check-r9-e2-760.png`, `-r9-e2-1140.png`). Visi 8 žingsniai padaryti pagal planą (detalės: `HANDOFF.md` „9 rato būsena", `ARCHITECTURE.md` §3.1/§3.2/§4/§5). Papildomai su E2 atlikta dalis E4 — Macro/Assignment paneliai pereina prie LED + fiksuotų eilučių (be jų DLL nesikompiliuotų): LED dabar yra mygtukai su tekstu „I", jų grafika, `ValueBox` ir auto strip lieka E4/E5.
 
 ## E3 — Curve editor: galiniai taškai + globalūs presetai
 

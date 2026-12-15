@@ -38,8 +38,7 @@ juce::ValueTree stateToTree(const State& s)
             const Assignment& a = s.assigns[m][k];
             juce::ValueTree item("a");
             item.setProperty("out", a.out, nullptr);
-            item.setProperty("min", static_cast<double>(a.min), nullptr);
-            item.setProperty("max", static_cast<double>(a.max), nullptr);
+            item.setProperty("active", a.active ? 1 : 0, nullptr);
             item.setProperty("curve", a.curve, nullptr);
             if (a.pointCount >= 2) {
                 item.setProperty("pc", a.pointCount, nullptr);
@@ -90,6 +89,10 @@ juce::ValueTree stateToTree(const State& s)
     settings.setProperty("gridDivisions", s.settings.gridDivisions, nullptr);
     settings.setProperty("gridSnap", s.settings.gridSnap, nullptr);
     settings.setProperty("morphView", s.settings.morphView, nullptr);
+    settings.setProperty("autoMorphOn", s.settings.autoMorphOn ? 1 : 0, nullptr);
+    settings.setProperty("autoSpeed", static_cast<double>(s.settings.autoSpeed), nullptr);
+    settings.setProperty("autoInertia", static_cast<double>(s.settings.autoInertia), nullptr);
+    settings.setProperty("autoSpin", static_cast<double>(s.settings.autoSpin), nullptr);
     root.addChild(settings, -1, nullptr);
 
     return root;
@@ -99,13 +102,13 @@ bool treeToState(const juce::ValueTree& tree, State& out)
 {
     if (!tree.isValid() || !tree.hasType("Bimbieras"))
         return false;
-    const int version = static_cast<int>(tree.getProperty("version", 0));
-    // v1/v2 load with defaults for missing fields (v3: 25 snapshots, sequential
-    // outs, morphView); unknown future versions stay skippable.
-    if (version < 1 || version > kStateVersion)
+    // v4 is the only loadable schema (round 9, D6): older states carried min/max
+    // and dynamic assignment counts that no longer exist, so they are refused
+    // instead of migrated - the caller keeps the default state.
+    if (static_cast<int>(tree.getProperty("version", 0)) != kStateVersion)
         return false;
 
-    State s;   // start from defaults, overlay what is present
+    State s = makeDefaultState();
 
     if (auto macros = tree.getChildWithName("Macros"); macros.isValid()) {
         s.macroActive = static_cast<uint32_t>(static_cast<int>(macros.getProperty("activeMask", 0)))
@@ -115,16 +118,12 @@ bool treeToState(const juce::ValueTree& tree, State& out)
             v = clamp01(v);
     }
 
-    if (auto outs = tree.getChildWithName("Outs"); outs.isValid()) {
-        const uint64_t raw = static_cast<uint64_t>(static_cast<int64_t>(outs.getProperty("activeMask", 0)))
-                             & lowMask<uint64_t>(kMaxOuts);
-        // v1/v2 group masks migrate to a sequential prefix 1..N of the same
-        // active count (slot indices shift; old FL links break anyway because
-        // point names changed A1..J6 -> Out 1..60 -> A1..A60). v3 masks trusted.
-        s.outActive = version < 3 ? lowMask<uint64_t>(activeCount(raw)) : raw;
-    }
+    if (auto outs = tree.getChildWithName("Outs"); outs.isValid())
+        s.outActive = static_cast<uint64_t>(static_cast<int64_t>(outs.getProperty("activeMask", 0)))
+                      & lowMask<uint64_t>(kMaxOuts);
 
     if (auto assigns = tree.getChildWithName("Assignments"); assigns.isValid()) {
+        // 12 fixed rows always exist; only the stored ones are overlaid.
         for (int m = 0; m < kMaxMacros; ++m) {
             auto perMacro = assigns.getChildWithProperty("i", m);
             if (!perMacro.isValid())
@@ -136,12 +135,9 @@ bool treeToState(const juce::ValueTree& tree, State& out)
                 auto item = perMacro.getChild(j);
                 if (!item.hasType("a"))
                     continue;
-                Assignment a;
+                Assignment a = s.assigns[m][k];
                 a.out = juce::jlimit(0, kMaxOuts - 1, static_cast<int>(item.getProperty("out", 0)));
-                if ((s.outActive & (1ull << a.out)) == 0)
-                    continue;   // target hidden after normalization -> drop
-                a.min = clamp01(static_cast<float>(static_cast<double>(item.getProperty("min", 0.0))));
-                a.max = clamp01(static_cast<float>(static_cast<double>(item.getProperty("max", 1.0))));
+                a.active = static_cast<bool>(static_cast<int>(item.getProperty("active", 0)));
                 a.curve = juce::jlimit(0, CurveCount - 1, static_cast<int>(item.getProperty("curve", 0)));
                 const int pc = juce::jlimit(0, kMaxCurvePoints,
                                             static_cast<int>(item.getProperty("pc", 0)));
@@ -153,10 +149,12 @@ bool treeToState(const juce::ValueTree& tree, State& out)
                         a.points[i].y = clamp01(xy[i * 2 + 1]);
                     }
                     a.pointCount = pc;
+                } else {
+                    a.pointCount = 0;
                 }
                 s.assigns[m][k++] = a;
             }
-            s.assignCount[m] = k;
+            s.assignCount[m] = kMaxAssignments;   // rows are fixed (D2)
         }
     }
 
@@ -203,6 +201,13 @@ bool treeToState(const juce::ValueTree& tree, State& out)
         s.settings.gridDivisions = juce::jlimit(2, 32, static_cast<int>(settings.getProperty("gridDivisions", 12)));
         s.settings.gridSnap = static_cast<bool>(settings.getProperty("gridSnap", true));
         s.settings.morphView = juce::jlimit(0, 1, static_cast<int>(settings.getProperty("morphView", 0)));
+        s.settings.autoMorphOn = static_cast<bool>(static_cast<int>(settings.getProperty("autoMorphOn", 0)));
+        s.settings.autoSpeed = juce::jlimit(0.05f, 2.f,
+            static_cast<float>(static_cast<double>(settings.getProperty("autoSpeed", 0.25))));
+        s.settings.autoInertia = juce::jlimit(0.f, 1.f,
+            static_cast<float>(static_cast<double>(settings.getProperty("autoInertia", 0.5))));
+        s.settings.autoSpin = juce::jlimit(-180.f, 180.f,
+            static_cast<float>(static_cast<double>(settings.getProperty("autoSpin", 0.0))));
     }
 
     out = s;
