@@ -26,6 +26,10 @@ public:
     void paint(juce::Graphics& g) override;
     void resized() override;
 
+    // Dev-only hook for BimbierasPreview (renders the curve overlay offscreen);
+    // the plugin itself reaches the editor through AssignmentPanel's "..." row.
+    void showCurveEditorForPreview(int macro, int row, bool presetSaveRow = false);
+
     static constexpr int kWidth  = 760;
     static constexpr int kHeight = 600;
     static constexpr int kMinWidth  = 700;

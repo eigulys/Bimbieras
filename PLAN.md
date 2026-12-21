@@ -118,6 +118,15 @@ Failai: `Source/UI/CurveEditor.h/.cpp`, naujas `Source/UI/CurvePresets.h/.cpp`, 
 3. **CurveEditor UI**: antra apačios eilutė (arba šalia grid eilutės): ComboBox „Presets" + mygtukai `Save` (vardas per `AlertWindow` su TextEditor), `Apply` (įkelia pts į `pts_/count_` + `sendPoints()`), `Delete`. ComboBox atsinaujina iš banko; pasirinkimas + Apply = kopija į bet kurį macro (D8).
 4. Priėmimas: build + testai žali; preview PNG (`User/ui-check-r9-curve-760.png`) rodo editorių su presetų eilute; rankinis patikrinimas per preview/stub nėra privalomas — FL checklist E6.
 
+### E3 rezultatas (2026-12-21) — ✅ ĮGYVENDINTA
+
+`build.bat` žalias; `BimbierasTests.exe` **1814 patikros / 0 klaidų** (buvo 1669; pridėta `testCurvePresetBank`); `BimbierasPreview.exe` → `User/ui-check-r9-curve-760.png` (presetų eilutė: ComboBox + Save/Apply/Del) ir `User/ui-check-r9-curve-save-760.png` (inline vardo laukas).
+
+1. **Galiniai taškai (D7)** — `mouseDown` leidžia drag'inti `idx==0` ir `idx==count_-1`; `mouseDrag` galiniams fiksuoja `p.x = 0/1` po grid snap'o (snap'inasi tik Y), `mouseDoubleClick` galinių netrina; insert'as lieka tarp galų.
+2. **`Source/UI/CurvePresets.h/.cpp`** — bankas `%APPDATA%\Bimbieras\curve_presets.bin`, ValueTree `"CurvePresets"` → `"P" {name, n, pts}`, cap 99, vardų lookup case-insensitive. **Nukrypimas nuo plano:** vietoj pliko `ValueTree::readFromStream` failas turi **magic („BRPS") + dydžio antraštinę dalį** — `readFromStream` pirmą compressed int'ą traktuoja kaip string ilgį, todėl svetimas/sugadintas failas priverstų allokuoti dešimtis MB; antraštinė dalis tai atmeta (corrupt → `load()` grąžina false ir **neištrina** atmintyje jau turimo banko). Įrašas su tuščiu vardu arba `n < 2` praleidžiamas **prieš** taškų masylo indeksavimą (anksesnis variantas rašytų `pts[n-1]` su `n=0` — out-of-bounds); testas dengia „mixed" banką su Broken/Unnamed/Good įrašais. Įrašas per `File::replaceWithData` (temp + move). Pridėta prie `BIMBIERAS_SOURCES` **ir** `BimbierasTests` (testui).
+3. **CurveEditor UI** — antro apačios eilutė: ComboBox + `Save` / `Apply` / `Del`; **R10-Q3: vardas įvedamas inline `TextEditor` toje pačioje eilutėje** (Enter/„Save" = commit, Esc/„Cancel" = atšaukti) — `AlertWindow` su TextEditor atsisakyta dėl FL z-order rizikos; `Apply` = pts → `pts_/count_` + `sendPoints()`; cap pilnas + naujas vardas → `AlertWindow::showMessageBoxAsync`, nieko neperrašoma.
+4. **R10 sprendimai** (vartotojas, `GRILLING.md`): Save su esamu vardu **perrašo**; Delete **be patvirtinimo**; vardo įvedimas **inline**.
+
 ## E4 — Panelių perdirbimas (LED, fiksuotos eilutės, ValueBox, note trigger kairėje, auto strip)
 
 **Agentas: `general-purpose`, effort: medium.**

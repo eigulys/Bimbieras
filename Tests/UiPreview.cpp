@@ -95,6 +95,23 @@ static void populate(BimbierasPlugin& plugin)
         plugin.NewTick();
 }
 
+// The curve editor is an overlay inside the editor; drive a shape with free
+// endpoint Y (D7) and open it so the preset row gets into a shot.
+static void driveCurve(BimbierasPlugin& plugin)
+{
+    Command c;
+    c.type = CmdType::SetCurvePoints;
+    c.a = 0;
+    c.b = 0;
+    c.ptCount = 4;
+    c.pts[0] = { 0.f, 1.f };
+    c.pts[1] = { 0.33f, 0.12f };
+    c.pts[2] = { 0.66f, 0.88f };
+    c.pts[3] = { 1.f, 0.f };
+    plugin.uiCommand(c);
+    plugin.NewTick();
+}
+
 static void shot(PluginEditor& editor, int w, int h, const juce::File& file)
 {
     editor.setSize(w, h);
@@ -125,6 +142,11 @@ int main()
         shot(editor, 760, 600, root.getChildFile("User/ui-check-760.png"));
         shot(editor, 1140, 900, root.getChildFile("User/ui-check-1140.png"));
         shot(editor, 900, 500, root.getChildFile("User/ui-check-900x500.png"));
+        driveCurve(plugin);
+        editor.showCurveEditorForPreview(0, 0);
+        shot(editor, 760, 600, root.getChildFile("User/ui-check-r9-curve-760.png"));
+        editor.showCurveEditorForPreview(0, 0, true);
+        shot(editor, 760, 600, root.getChildFile("User/ui-check-r9-curve-save-760.png"));
     }
     juce::shutdownJuce_GUI();
     return 0;

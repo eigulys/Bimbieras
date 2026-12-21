@@ -23,15 +23,20 @@
   - `Persistence`: **v4** (`kStateVersion = 4`) — `active` property eilutėse, `min`/`max` išmesti, settings auto laukai; **v1–v3 → `treeToState` grąžina false → default būsena** (D6).
   - Bridge: `GetName(FPN_Param)` rodo visus 10 macro vardus (jokio mask filtraus), `macroMaskMirror_` pašalintas; `uiCommand` nebebestebi `FHD_NamesChanged` macro pokyčiams.
   - **Dalį E4 jau padaryta kartu su E2 (kad DLL kompiliuotųsi):** `MacroPanel` — 10 rankenėlių visada, be „+"/„x", LED kampuje → `SetMacroActive`, neaktyvus macro paryškintas alpha bet drag'insamas; `AssignmentPanel` — 12 fiksuotų eilučių, LED → `SetAssignActive`, miniatiūra be min/max. **Likutinis E4/E5 darbas:** LED grafika (lampa vietoj „I" teksto), `ValueBox` (NotesPanel Time/Min/Max, MorphPanel Speed/Inertia/Spin + Auto LED), SnapshotPanel Matrix click/žymeklio slėpimas, tema/logo/layout 760×760 + aspect-snap.
-- **E3, E5 — nepradėti; E4 — dalis (Macro/Assignment paneliai) padaryta viršuje.**
-- **Sesija uždaryta 2026-12-15 po E2.** Kita sesija: `PLAN.md` **E3** (curve editor galiniai taškai + presetai), tada E4 likutis, E5, E6 (FL checklist + deploy vartotojo).
+- **E3 — ✅ ĮGYVENDINTA 2026-12-21** (curve editor galiniai taškai + globalūs presetai; `build.bat` žalias, `BimbierasTests.exe` **1814 patikros / 0 klaidų** (buvo 1669), preview PNG `User/ui-check-r9-curve-760.png` + `User/ui-check-r9-curve-save-760.png`). Kas padaryta:
+  - `CurveEditor`: galinių taškų **Y drag** (`mouseDown`/`mouseDrag` leisk `idx==0`/`count_-1`, X fiksuojamas 0/1 po grid snap'o → snap'inasi tik Y), double-click galinių **netrina**, insert'as tik tarp galų (D7).
+  - Nauja `Source/UI/CurvePresets.h/.cpp`: globalus bankas `%APPDATA%\Bimbieras\curve_presets.bin` (≤99, ValueTree `"CurvePresets"` → `"P" {name,n,pts}`), **failas turi „BRPS" magic + dydžio antraštę** (svetimas/sugadintas failas atmetamas — `ValueTree::readFromStream` be antraštės iš pirmo compressed int'o allokuotų dešimtis MB), įrašas per `File::replaceWithData`; `load()` nesėkmė **neištrina** atmintyje turimo banko; įrašas su tuščiu vardu arba `n < 2` praleidžiamas **prieš** taškų masylo indeksavimą (kitaip `pts[n-1]` su `n=0` rašytų už masylo ribos).
+  - `CurveEditor` antra apačios eilutė: ComboBox „Presets" + **Save / Apply / Del**; vardo įvedimas **inline TextEditor** toje pačioje eilutėje (Enter/„Save" commit, Esc/„Cancel" — R10-Q3, nuokrypis nuo `PLAN.md` AlertWindow); pilnas bankas + naujas vardas → `AlertWindow::showMessageBoxAsync`, nieko neperrašoma; R10-Q1 (vardas perrašomas), R10-Q2 (delete be patvirtinimo).
+  - `CMakeLists.txt`: `CurvePresets.cpp` pridėtas prie `BIMBIERAS_SOURCES` (DLL + Preview) **ir** `BimbierasTests` (naujas `testCurvePresetBank`). Dev hook'ai: `PluginEditor::showCurveEditorForPreview(macro,row,saveRow)` + `CurveEditor::showPresetSaveRow()` (tik PNG'ui).
+- **E5 — nepradėtas; E4 — dalis (Macro/Assignment paneliai + E3) padaryta, liko `ValueBox`, auto strip, Matrix click, LED grafika.**
+- **Sesija uždaryta 2026-12-21 po E3.** Kita sesija: `PLAN.md` **E4 likutis** (`ValueBox`, MorphPanel auto strip + LED, NotesPanel be sliderių, SnapshotPanel Matrix click/žymeklio slėpimas, LED grafika vietoj „I" teksto), tada E5 (tema/logo/760×760/aspect-snap), E6 (FL checklist + deploy vartotojo). **Deploy'as FL'e vis dar senesnis nei HEAD — prieš FL testus `build.bat` + `install-admin.bat`.**
 
 ## TL;DR būsena (8 ratas)
 
 **Pastaba (9 ratas, E2 2026-12-15):** žemiau esąs 8 rato sąrašas — istorija. E2 jį dalinai perrašė: 4 punktas nebegalioja (`min`/`max` **pašalinti** iš engine + state, serializacija **v4**, legacy failai → default), Macro/Assignment „+"/„x" mygtukai pakeisti LED aktyvatoriais (D2). Aktualu — „9 rato būsena" viršuje.
 
 - **Pagrindinės funkcijos vartotojo patvirtintos veikiančiomis** FL 2026 („funkciškai kol kas viskas atrodo gerai“). MVP + 2a–2d + 7 rato UX + **8 rato UI/semantikos pataisymai** įgyvendinti.
-- **Unit testai žali: 1669 patikrų, 0 klaidų** (`build\BimbierasTests.exe`; prieš 9 ratą — 288; E2 persirašymas + nauji D2–D9 testai).
+- **Unit testai žali: 1814 patikrų, 0 klaidų** (`build\BimbierasTests.exe`; prieš 9 ratą — 288, po E2 — 1669; E3 pridėjo preseto banko testą).
 - **DLL šviežia:** `build\dist\Bimbieras_x64.dll` (Release x64), `build.bat` žalias.
 - **GitHub:** `origin` = `https://github.com/eigulys/Bimbieras.git`, šaka `main`. **Kiekviena sesija pabaigoje commit'ina ir push'ina savo pakeitimus į `origin/main` kartu su handoff atnaujinimu** (žr. „Sesijos pabaiga“).
 - **Šios sesijos pakeitimai (8 ratas, pagal vartotojo sąrašą + `User/pataisyk1.png`):**
@@ -51,11 +56,11 @@
 
 ## Naujos sesijos pradžia
 
-1. Perskaityk šio failo „9 rato būsena“ skiltį + `PLAN.md` (E0–E6 vykdymo planas) + `GRILLING.md` 9 ratą. **E0, E1, E2 padaryti** → tęsk nuo **E3** (curve editor galiniai taškai + globalūs presetai), tada E4 likutis (`ValueBox`, auto strip, Matrix click), E5 (tema/logo/760×760/aspect-snap), E6.
+1. Perskaityk šio failo „9 rato būsena“ skiltį + `PLAN.md` (E0–E6 vykdymo planas) + `GRILLING.md` 9 ratą (E3 rezultatas + R10). **E0, E1, E2, E3 padaryti** → tęsk nuo **E4 likučio** (`ValueBox`, MorphPanel auto strip + LED, NotesPanel be sliderių, SnapshotPanel Matrix click/žymeklio slėpimas, LED grafika), tada E5 (tema/logo/760×760/aspect-snap), E6.
 2. E6 metu reikės vartotojo FL 2026 testų (`PLAN.md` E6 checklist) + deploy (`install-admin.bat`).
 3. **SDK iš naujo netyrinėti** — faktai `SDK-RESEARCH*.md` + `FL-NATIVE-PLUGIN-MANUAL.md`.
 4. Leidimų neklausinėti — tik sprendimų neaiškumai (vartotojo nurodymas).
-5. Prieš bet kokį „veikia“ tvirtinimą: `build.bat` + `build\BimbierasTests.exe` (**1669 patikrų** turi būti žali).
+5. Prieš bet kokį „veikia“ tvirtinimą: `build.bat` + `build\BimbierasTests.exe` (**1814 patikrų** turi būti žali).
 6. **Sesijos pabaigoje — privalomas GitHub atnaujinimas** (commit + push `origin/main`) kartu su šio failo atnaujinimu; tvarka žemiau „Sesijos pabaiga“.
 
 ## Kas tai per projektas
@@ -111,8 +116,8 @@ Vartotojo nurodymas (2026-12-09): kita sesija turi žinoti apie GitHub ir **atna
 - `Source/Bridge/PluginParams.h` — indeksai; `outNumber(i)=i+1` (A1–A60).
 - `Source/Engine/` — `Capacity.h` (10/12/25/60, `kMatrixSide=5`, `kMaxSmoothingMs=3000`, `kMaxNoteStack=128`, `kNoteRingSize=64`, `kInitialOuts=12`); `StateTypes.h` (POD, `Assignment{out,curve,pointCount,active,points}` be min/max, `Settings.morphView` + auto laukai, `State.armedScene`); `Engine.*` — **X/Y cursor glide** (`morphTargetX_/Y_`, `morphGlide_`, `cancelMorphGlide`), **autonomous ball** (`tickAutoBall`, `ballX_/Y_/DirX_/DirY_`, D9), **note stack** (`noteStack_`, `noteOnRing_`, `noteOffMask_[2]`, `startNoteMorph`, D4), Out recompute su **freeze** (D3), SPSC command ring, MPSC inputs, seqlock mirror, timed/instant recall; `MorphSurface.*` (Delaunay + matrix); `Curve.*`.
 - `Source/State/Persistence.*` — **v4**: eilučių `active`, be `min`/`max`, settings auto laukai; `treeToState` leidžia **tik version == 4** (kita → false → default).
-- `Source/UI/` — **`Theme.h` (plokščia tamsi tema; 9 rato perdirbimas į FL metal/orange — E5)**; `PluginEditor` (**`content_` + vienodas scale**, `layoutBase()`, CurveEditor overlay, top bar); `MacroPanel` (**10 rankenėlių visada, LED aktyvatorius `SetMacroActive`, be „+"/„x"** — LED grafika laukia E4/E5); `AssignmentPanel` (**12 fiksuotų eilučių, LED `SetAssignActive`, miniatiūra be min/max, be „+"/„x"**); `OutPanel` (**viršutinė juosta, „Assignment points“**); `MorphPanel` (NoTextBox, sulygiuoti Load A/B; auto strip laukia E4); `SnapshotPanel` (Free/Matrix, Delete dešinėje; Matrix click/žymeklio slėpimas — E4); `NotesPanel` (slideriai, ValueBox — E4); `CurveEditor` (galinių taškų Y drag + presetai — E3); `MenuSlider.h` (RMB).
-- `Tests/EngineTests.cpp` — **1669 patikrų**; helperiai `bindRow` / `setMacroActive` / `setSettings` / `setupSquareSurface`; nauji: `testFreezeSemantics` (D3), `testNoteStack` (D4), `testMatrixInstantRecall` + `testMatrixView` be šuolio (D5), `testAutoBall` (D9), `testInvertedCurve`/`testCurvePoints` endpoint Y (D7), `testLegacyVersionsRefused` (v4 → default); `testSmoothingAndStandby`/`testSmoothing3s` ant X/Y glide'o; `testRealtimeMacroFaderRecall`.
+- `Source/UI/` — **`Theme.h` (plokščia tamsi tema; 9 rato perdirbimas į FL metal/orange — E5)**; `PluginEditor` (**`content_` + vienodas scale**, `layoutBase()`, CurveEditor overlay, top bar); `MacroPanel` (**10 rankenėlių visada, LED aktyvatorius `SetMacroActive`, be „+"/„x"** — LED grafika laukia E4/E5); `AssignmentPanel` (**12 fiksuotų eilučių, LED `SetAssignActive`, miniatiūra be min/max, be „+"/„x"**); `OutPanel` (**viršutinė juosta, „Assignment points“**); `MorphPanel` (NoTextBox, sulygiuoti Load A/B; auto strip laukia E4); `SnapshotPanel` (Free/Matrix, Delete dešinėje; Matrix click/žymeklio slėpimas — E4); `NotesPanel` (slideriai, ValueBox — E4); `CurveEditor` (**E3: galinių taškų Y drag + presetų eilutė ComboBox/Save/Apply/Del su inline vardo lauku**); `CurvePresets.h/.cpp` (**E3: globalus bankas `%APPDATA%\Bimbieras\curve_presets.bin`, „BRPS" magic + dydžio antraštė, ≤99**); `MenuSlider.h` (RMB).
+- `Tests/EngineTests.cpp` — **1814 patikrų**; helperiai `bindRow` / `setMacroActive` / `setSettings` / `setupSquareSurface`; nauji: `testFreezeSemantics` (D3), `testNoteStack` (D4), `testMatrixInstantRecall` + `testMatrixView` be šuolio (D5), `testAutoBall` (D9), `testInvertedCurve`/`testCurvePoints` endpoint Y (D7), `testLegacyVersionsRefused` (v4 → default), `testCurvePresetBank` (E3/D8/R10: roundtrip, galų X weld, perrašymas, 99 cap, delete, corrupt failas); `testSmoothingAndStandby`/`testSmoothing3s` ant X/Y glide'o; `testRealtimeMacroFaderRecall`.
 - `SDK/`, `CMakeLists.txt` (`/utf-8`), `cmake/Deploy.cmake`.
 
 ## Bendravimas

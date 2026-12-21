@@ -36,6 +36,43 @@ CurveEditor::CurveEditor(BimbierasPlugin& plugin, std::function<void()> onClose)
     };
     addAndMakeVisible(divisions_);
 
+    // Global preset bank row (D8): selection never changes the curve by itself,
+    // "Apply" copies the picked preset into this macro/row (R10-Q1: same name
+    // overwrites, R10-Q2: delete is immediate, R10-Q3: name is typed inline).
+    presetCombo_.setTooltip("Global curve presets (max 99), shared by every macro and row");
+    presetCombo_.setTextWhenNothingSelected("Presets");
+    presetCombo_.setTextWhenNoChoicesAvailable("No presets");
+    addAndMakeVisible(presetCombo_);
+
+    presetSave_.setButtonText("Save");
+    presetSave_.setTooltip("Store this curve under a name (an existing name is overwritten)");
+    presetSave_.onClick = [this] { enterSaveMode(); };
+    addAndMakeVisible(presetSave_);
+
+    presetApply_.setButtonText("Apply");
+    presetApply_.setTooltip("Copy the selected preset into this assignment");
+    presetApply_.onClick = [this] { applySelectedPreset(); };
+    addAndMakeVisible(presetApply_);
+
+    presetDelete_.setButtonText("Del");
+    presetDelete_.setTooltip("Remove the selected preset from the bank");
+    presetDelete_.onClick = [this] { deleteSelectedPreset(); };
+    addAndMakeVisible(presetDelete_);
+
+    presetName_.setFont(juce::Font(12.0f));
+    presetName_.setInputRestrictions(CurvePresets::kMaxNameLength);
+    presetName_.onReturnKey = [this] { commitSave(); };
+    presetName_.onEscapeKey = [this] { exitSaveMode(); };
+    addChildComponent(presetName_);
+
+    presetOk_.setButtonText("Save");
+    presetOk_.onClick = [this] { commitSave(); };
+    addChildComponent(presetOk_);
+
+    presetCancel_.setButtonText("Cancel");
+    presetCancel_.onClick = [this] { exitSaveMode(); };
+    addChildComponent(presetCancel_);
+
     setOpaque(true);
 }
 
@@ -45,6 +82,7 @@ void CurveEditor::open(int macro, int assign, const Assignment& a, const Setting
     assign_ = assign;
     settings_ = st;
     dragIndex_ = -1;
+    presetHint_ = (a.pointCount >= 2) ? CurveCustom : a.curve;
     if (a.pointCount >= 2) {
         count_ = a.pointCount;
         for (int i = 0; i < count_; ++i)
@@ -59,16 +97,53 @@ void CurveEditor::open(int macro, int assign, const Assignment& a, const Setting
                    + " / Assign " + juce::String(assign + 1), juce::dontSendNotification);
     gridToggle_.setButtonText(settings_.gridSnap ? "Grid: ON" : "Grid: OFF");
     divisions_.setValue(settings_.gridDivisions, juce::dontSendNotification);
+    presets_.load();
+    refreshPresetList();
+    exitSaveMode();
     repaint();
+}
+
+int CurveEditor::gridRowY() const
+{
+    return getHeight() - 26;
+}
+
+int CurveEditor::presetRowY() const
+{
+    return gridRowY() - 26;
 }
 
 void CurveEditor::resized()
 {
+    const int W = getWidth(), H = getHeight();
     title_.setBounds(8, 4, 250, 20);
-    back_.setBounds(getWidth() - 70, 4, 62, 20);
-    gridToggle_.setBounds(8, getHeight() - 26, 76, 20);
-    divisions_.setBounds(92, getHeight() - 26, getWidth() - 102, 20);
-    plot_ = juce::Rectangle<int>(10, 30, getWidth() - 20, getHeight() - 62);
+    back_.setBounds(W - 70, 4, 62, 20);
+
+    const int gy = gridRowY(), py = presetRowY();
+    gridToggle_.setBounds(8, gy, 76, 20);
+    divisions_.setBounds(92, gy, W - 102, 20);
+
+    presetCombo_.setVisible(!saveMode_);
+    presetSave_.setVisible(!saveMode_);
+    presetApply_.setVisible(!saveMode_);
+    presetDelete_.setVisible(!saveMode_);
+    presetName_.setVisible(saveMode_);
+    presetOk_.setVisible(saveMode_);
+    presetCancel_.setVisible(saveMode_);
+
+    if (saveMode_) {
+        presetName_.setBounds(8, py, 200, 20);
+        presetOk_.setBounds(214, py, 56, 20);
+        presetCancel_.setBounds(276, py, 62, 20);
+    } else {
+        presetCombo_.setBounds(8, py, 150, 20);
+        presetSave_.setBounds(164, py, 52, 20);
+        presetApply_.setBounds(222, py, 56, 20);
+        presetDelete_.setBounds(284, py, 46, 20);
+    }
+
+    plot_ = juce::Rectangle<int>(10, 30, W - 20, juce::jmax(40, py - 38));
+    repaint();
 }
 
 void CurveEditor::paint(juce::Graphics& g)
@@ -100,18 +175,17 @@ void CurveEditor::paint(juce::Graphics& g)
 
     for (int i = 0; i < count_; ++i) {
         const auto p = toScreen(pts_[i]);
-        const bool endpoint = (i == 0 || i == count_ - 1);
         g.setColour(i == dragIndex_ ? juce::Colours::white : juce::Colour(0xffd0d0d0));
-        if (endpoint)
-            g.fillRect(p.x - 3.f, p.y - 3.f, 6.f, 6.f);   // fixed endpoints
+        if (isEndpoint(i))
+            g.fillRect(p.x - 3.f, p.y - 3.f, 6.f, 6.f);   // square = X pinned, Y free
         else
             g.fillEllipse(p.x - 4.f, p.y - 4.f, 8.f, 8.f);
     }
 
     g.setColour(juce::Colours::grey);
     g.setFont(juce::Font(10.0f));
-    g.drawText("click: add point   drag: move   double-click: delete",
-               plot_.getX(), plot_.getBottom() + 2, plot_.getWidth(), 14, juce::Justification::left);
+    g.drawText("click: add   drag: move   dbl-click: delete   squares: vertical only",
+               346, presetRowY(), juce::jmax(0, getWidth() - 354), 20, juce::Justification::right);
 }
 
 juce::Point<float> CurveEditor::toScreen(const CurvePoint& p) const
@@ -132,12 +206,17 @@ CurvePoint CurveEditor::fromScreen(juce::Point<float> p) const
 
 int CurveEditor::hitPoint(juce::Point<float> p) const
 {
+    // Nearest point within the radius, so overlapping points stay reachable.
+    int best = -1;
+    float bestDist = 8.1f;
     for (int i = 0; i < count_; ++i) {
-        const auto s = toScreen(pts_[i]);
-        if (s.getDistanceFrom(p) <= 8.f)
-            return i;
+        const float d = toScreen(pts_[i]).getDistanceFrom(p);
+        if (d <= bestDist) {
+            bestDist = d;
+            best = i;
+        }
     }
-    return -1;
+    return best;
 }
 
 void CurveEditor::applyGrid(CurvePoint& p) const
@@ -155,8 +234,8 @@ void CurveEditor::mouseDown(const juce::MouseEvent& e)
         return;
     const auto p = e.position.toFloat();
     const int idx = hitPoint(p);
-    if (idx > 0 && idx < count_ - 1) {
-        dragIndex_ = idx;
+    if (idx >= 0 && idx < count_) {
+        dragIndex_ = idx;   // endpoints drag vertically too (D7)
     } else if (idx < 0 && count_ < kMaxCurvePoints) {
         CurvePoint np = fromScreen(p);
         applyGrid(np);
@@ -170,6 +249,7 @@ void CurveEditor::mouseDown(const juce::MouseEvent& e)
         pts_[at] = np;
         ++count_;
         dragIndex_ = at;
+        presetHint_ = CurveCustom;
         sendPoints();
     }
     repaint();
@@ -177,14 +257,23 @@ void CurveEditor::mouseDown(const juce::MouseEvent& e)
 
 void CurveEditor::mouseDrag(const juce::MouseEvent& e)
 {
-    if (dragIndex_ <= 0 || dragIndex_ >= count_ - 1)
+    if (dragIndex_ < 0 || dragIndex_ >= count_)
         return;
+    presetHint_ = CurveCustom;
     CurvePoint p = fromScreen(e.position.toFloat());
-    applyGrid(p);
-    const float lo = pts_[dragIndex_ - 1].x + 0.001f;
-    const float hi = pts_[dragIndex_ + 1].x - 0.001f;
-    p.x = p.x < lo ? lo : (p.x > hi ? hi : p.x);
-    pts_[dragIndex_] = p;
+    if (isEndpoint(dragIndex_)) {
+        // X stays welded to 0 / 1; only Y moves, which is the whole range
+        // control now that min/max are gone (D6/D7).
+        applyGrid(p);
+        p.x = (dragIndex_ == 0) ? 0.f : 1.f;
+        pts_[dragIndex_] = p;
+    } else {
+        applyGrid(p);
+        const float lo = pts_[dragIndex_ - 1].x + 0.001f;
+        const float hi = pts_[dragIndex_ + 1].x - 0.001f;
+        p.x = p.x < lo ? lo : (p.x > hi ? hi : p.x);
+        pts_[dragIndex_] = p;
+    }
     sendPoints();
     repaint();
 }
@@ -197,15 +286,106 @@ void CurveEditor::mouseUp(const juce::MouseEvent&)
 
 void CurveEditor::mouseDoubleClick(const juce::MouseEvent& e)
 {
+    // Endpoints cannot be deleted - a curve always spans 0..1 (D7).
     const int idx = hitPoint(e.position.toFloat());
     if (idx > 0 && idx < count_ - 1) {
         for (int i = idx; i < count_ - 1; ++i)
             pts_[i] = pts_[i + 1];
         --count_;
         dragIndex_ = -1;
+        presetHint_ = CurveCustom;
         sendPoints();
         repaint();
     }
+}
+
+void CurveEditor::refreshPresetList()
+{
+    const int prev = presetCombo_.getSelectedId();
+    presetCombo_.clear(juce::dontSendNotification);
+    for (int i = 0; i < presets_.numEntries(); ++i) {
+        if (const auto* en = presets_.entry(i))
+            presetCombo_.addItem(en->name, i + 1);
+    }
+    presetCombo_.setSelectedId(prev, juce::dontSendNotification);
+}
+
+juce::String CurveEditor::suggestedPresetName() const
+{
+    if (const auto* en = presets_.entry(presetCombo_.getSelectedId() - 1))
+        return en->name;
+    if (presetHint_ != CurveCustom)
+        return juce::String(curveName(presetHint_));
+    return "Curve " + juce::String(presets_.numEntries() + 1);
+}
+
+void CurveEditor::enterSaveMode()
+{
+    saveMode_ = true;
+    resized();
+    presetName_.setText(suggestedPresetName(), juce::dontSendNotification);
+    presetName_.grabKeyboardFocus();
+    presetName_.selectAll();
+}
+
+void CurveEditor::exitSaveMode()
+{
+    saveMode_ = false;
+    resized();
+}
+
+void CurveEditor::commitSave()
+{
+    if (!saveMode_)
+        return;
+    const juce::String name = presetName_.getText().trim();
+    if (name.isEmpty()) {
+        exitSaveMode();
+        return;
+    }
+    if (presets_.isFull() && presets_.indexOf(name) < 0) {
+        // Nothing is rewritten when the bank is full (PLAN E3-2).
+        juce::AlertWindow::showMessageBoxAsync(
+            juce::AlertWindow::WarningIcon, "Preset bank is full",
+            "The bank holds " + juce::String(CurvePresets::kMaxEntries)
+                + " curves. Delete one before saving a new name.",
+            "OK", this, nullptr);
+        return;
+    }
+    if (!presets_.addOrReplace(name, pts_, count_)) {
+        juce::AlertWindow::showMessageBoxAsync(
+            juce::AlertWindow::WarningIcon, "Could not save the preset",
+            "Cannot write " + presets_.file().getFullPathName(), "OK", this, nullptr);
+    }
+    refreshPresetList();
+    presetCombo_.setSelectedId(presets_.indexOf(name) + 1, juce::dontSendNotification);
+    exitSaveMode();
+}
+
+void CurveEditor::applySelectedPreset()
+{
+    const auto* en = presets_.entry(presetCombo_.getSelectedId() - 1);
+    if (en == nullptr || en->count < 2)
+        return;
+    count_ = juce::jmin(en->count, kMaxCurvePoints);
+    for (int i = 0; i < count_; ++i)
+        pts_[i] = en->pts[i];
+    pts_[0].x = 0.f;
+    pts_[count_ - 1].x = 1.f;
+    dragIndex_ = -1;
+    presetHint_ = CurveCustom;
+    sendPoints();
+    repaint();
+}
+
+void CurveEditor::deleteSelectedPreset()
+{
+    const int id = presetCombo_.getSelectedId();
+    if (id <= 0)
+        return;
+    presets_.removeAt(id - 1);
+    refreshPresetList();
+    repaint();
 }
 
 void CurveEditor::sendPoints()

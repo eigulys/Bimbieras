@@ -41,6 +41,7 @@ set(BIMBIERAS_SOURCES
     Source/UI/MorphPanel.cpp
     Source/UI/OutPanel.cpp
     Source/UI/CurveEditor.cpp
+    Source/UI/CurvePresets.cpp
     Source/UI/NotesPanel.cpp)
 
 add_library(Bimbieras SHARED ${FL_SDK_SOURCES} ${BIMBIERAS_SOURCES})
@@ -72,7 +73,8 @@ add_executable(BimbierasTests
     Source/Engine/Curve.cpp
     Source/Engine/Engine.cpp
     Source/Engine/MorphSurface.cpp
-    Source/State/Persistence.cpp)
+    Source/State/Persistence.cpp
+    Source/UI/CurvePresets.cpp)
 target_include_directories(BimbierasTests PRIVATE SDK Source)
 target_compile_definitions(BimbierasTests PRIVATE
     JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1

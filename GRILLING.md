@@ -607,5 +607,24 @@ Vartotojo FL 2026 testai su `BIMBIERAS_REASSERT=1` build'u:
 
 Padaryta: `kInitialOuts=12` + `Assignment.active` be min/max + `Settings.auto*` + `SetMacroActive`/`SetAssignActive` komandos (D2/D6/D9/D13); `recompute` freeze (D3); note stack + `releaseNote` per `Voice_Release/Kill` (D4); Matrix instant recall, peržiūros keitimas be macro šuolio, evaluate tik Free režime (D5); kreivės galinių taškų Y laisvas (D7); autonominis kamuoliukas su spin/inertia (D9); serializacija **v4**, v1–v3 atmetami → default (D6); `GetName(FPN_Param)` rodo visus 10 macro (D2). Kartu su E2 atlikta dalis E4: `MacroPanel` (10 visada, LED, be „+"/„x") ir `AssignmentPanel` (12 fiksuotų eilučių, LED, miniatiūra be min/max) — LED grafika, `ValueBox`, auto strip, Matrix click ir visa tema/layout lieka **E3/E4/E5**.
 
+## R10 — E3 kreivių presetai (2026-12-21)
+
+`PLAN.md` E3 paliko tris vartotojui jautrias vietas atviras. Sprendimai (vartotojas):
+
+❓ **R10-Q1** — „Save" su jau egzistuojančiu preseto vardu: perrašyti, atmesti su pranešimu, ar automatinis sufiksas („S-curve 2")?
+**Atsakymas:** **perrašyti esamą** — tas pats vardas = tas pats presetas; sufiksų, kurie greitai užpildo 99 limitą, nėra.
+
+❓ **R10-Q2** — „Delete" iš banko: iškart ar su patvirtinimu?
+**Atsakymas:** **iškart be patvirtinimo** — sutampa su kitais vieno klikšnio UI veiksmais (LED, recall).
+
+❓ **R10-Q3** — Vardo įvedimas: `PLAN.md` numatė atskirą `AlertWindow` su TextEditor, bet FL native HWND'e atskiras JUCE langas gali užsilenkti po FL langu. Alternatyva?
+**Atsakymas:** **inline TextEditor toje pačioje preseto eilutėje** (Enter/„Save" = commit, Esc/„Cancel" = atšaukti) — jokių z-order rizikų; nuokrypis nuo plano fiksuotas `PLAN.md` E3 rezultate.
+
+## E3 rezultatas (2026-12-21) — curve editor + globalūs presetai ĮGYVENDINTA
+
+`build.bat` žalias; `BimbierasTests.exe` **1814 patikros / 0 klaidų** (buvo 1669; nauja `testCurvePresetBank`: roundtrip, galų Y išsaugojimas, X „weld" prie 0/1, case-insensitive perrašymas, 99 cap, delete persistencija, sugadinto failo atmetimas, `n<2`/bevardžio įrašo praleidimas prieš masylo indeksavimą); `BimbierasPreview.exe` → `User/ui-check-r9-curve-760.png` (presetų eilutė matoma) ir `User/ui-check-r9-curve-save-760.png` (inline vardo laukas).
+
+Padaryta: D7 galiniai taškai redaktoriuje (drag tik Y, double-click netrina); `Source/UI/CurvePresets.h/.cpp` — globalus bankas `%APPDATA%\Bimbieras\curve_presets.bin` su „BRPS" magic + dydžio antrašte (apsauga nuo svetimo failo, `File::replaceWithData`); `CurveEditor` antra eilutė: ComboBox + Save/Apply/Del + inline vardo laukas; `CMakeLists.txt` — CurvePresets pridėtas prie plugin/preview ir testų target'ų. **FL pusės patikra (Save/Apply per macro'us, cap 99, z-order) — E6 checklist.**
+
 
 

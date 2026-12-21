@@ -139,6 +139,19 @@ void PluginEditor::openCurve(int k)
     curveEditor_.toFront(true);
 }
 
+void PluginEditor::showCurveEditorForPreview(int macro, int row, bool presetSaveRow)
+{
+    State s;
+    float outs[kMaxOuts];
+    if (plugin_.uiReadState(s, outs))
+        cached_ = s;
+    if (macro >= 0 && macro < kMaxMacros)
+        selectMacro(macro);
+    openCurve(row);
+    if (presetSaveRow)
+        curveEditor_.showPresetSaveRow();
+}
+
 void PluginEditor::syncNativeSize()
 {
     if (!isOnDesktop())

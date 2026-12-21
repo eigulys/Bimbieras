@@ -4,9 +4,11 @@
 #include "Engine/Engine.h"
 #include "Engine/Curve.h"
 #include "State/Persistence.h"
+#include "UI/CurvePresets.h"
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 using namespace bimbieras;
 
@@ -1276,6 +1278,128 @@ static void testRingOverflow()
     CHECK(activeCount(s.macroActive) == 2);
 }
 
+// ---- Curve preset bank (PLAN.md E3, D8 + R10 decisions) ----
+static void testCurvePresetBank()
+{
+    const juce::File file = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                .getChildFile("bimbieras-preset-test.bin");
+    file.deleteFile();
+
+    CurvePresets bank(file);
+    CHECK(bank.load());                       // missing file = empty bank, no error
+    CHECK(bank.numEntries() == 0);
+    CHECK(bank.file() == file);
+
+    CurvePoint lin[2] = { { 0.f, 0.f }, { 1.f, 1.f } };
+    // Endpoint X is welded to 0/1 by the bank; the free Y (D7) must survive.
+    CurvePoint inv[2] = { { 0.4f, 0.9f }, { 0.6f, 0.1f } };
+    CHECK(!bank.addOrReplace("", lin, 2));
+    CHECK(!bank.addOrReplace("Bad", lin, 1));
+    CHECK(!bank.addOrReplace("Bad", nullptr, 2));
+    CHECK(bank.entry(0) == nullptr);
+    CHECK(bank.entry(-1) == nullptr);
+
+    CHECK(bank.addOrReplace("Linear", lin, 2));
+    CHECK(bank.addOrReplace("Inverted", inv, 2));
+    CHECK(bank.numEntries() == 2);
+
+    CurvePresets reloaded(file);
+    CHECK(reloaded.load());
+    CHECK(reloaded.numEntries() == 2);
+    const auto* e0 = reloaded.entry(0);
+    CHECK(e0 != nullptr && e0->name == "Linear" && e0->count == 2);
+    const auto* e1 = reloaded.entry(1);
+    CHECK(e1 != nullptr);
+    if (e1 != nullptr) {
+        CHECK(approx(e1->pts[0].x, 0.f));
+        CHECK(approx(e1->pts[0].y, 0.9f));
+        CHECK(approx(e1->pts[1].x, 1.f));
+        CHECK(approx(e1->pts[1].y, 0.1f));
+    }
+    CHECK(reloaded.indexOf("linear") == 0);   // lookup ignores case
+    CHECK(reloaded.indexOf("nope") == -1);
+
+    // R10-Q1: an existing name overwrites in place instead of adding an entry.
+    CurvePoint steep[3] = { { 0.f, 0.f }, { 0.5f, 1.f }, { 1.f, 0.2f } };
+    CHECK(reloaded.addOrReplace("LINEAR", steep, 3));
+    CHECK(reloaded.numEntries() == 2);
+    const auto* over = reloaded.entry(0);
+    CHECK(over != nullptr && over->count == 3 && approx(over->pts[2].y, 0.2f));
+    CHECK(reloaded.entry(1) != nullptr && reloaded.entry(1)->name == "Inverted");
+
+    // Cap (D8): a new name past 99 is refused, the bank keeps what it had.
+    for (int i = 0; i < CurvePresets::kMaxEntries - 2; ++i)
+        CHECK(reloaded.addOrReplace("P" + juce::String(i), lin, 2));
+    CHECK(reloaded.numEntries() == CurvePresets::kMaxEntries);
+    CHECK(reloaded.isFull());
+    CHECK(!reloaded.addOrReplace("Overflow", lin, 2));
+    CHECK(reloaded.addOrReplace("linear", lin, 2));   // overwrite is allowed when full
+
+    CurvePresets afterFull(file);
+    CHECK(afterFull.load());
+    CHECK(afterFull.numEntries() == CurvePresets::kMaxEntries);
+
+    // R10-Q2: a delete is immediate and persisted.
+    CHECK(!afterFull.removeAt(-1));
+    CHECK(!afterFull.removeAt(afterFull.numEntries()));
+    CHECK(afterFull.removeAt(0));
+    CHECK(afterFull.numEntries() == CurvePresets::kMaxEntries - 1);
+    CurvePresets afterDelete(file);
+    CHECK(afterDelete.load());
+    CHECK(afterDelete.numEntries() == CurvePresets::kMaxEntries - 1);
+
+    // Garbage in the bank file must not wipe the in-memory contents.
+    const char* garbage = "this is not a Bimbieras preset container";
+    file.replaceWithData(garbage, std::strlen(garbage));
+    CHECK(!afterDelete.load());
+    CHECK(afterDelete.numEntries() == CurvePresets::kMaxEntries - 1);
+
+    // A stored entry with a broken name/point count is skipped, not indexed into.
+    {
+        juce::ValueTree root("CurvePresets");
+        root.setProperty("version", 1, nullptr);
+        juce::ValueTree broken("P");
+        broken.setProperty("name", "Broken", nullptr);
+        broken.setProperty("n", 0, nullptr);
+        root.addChild(broken, -1, nullptr);
+        juce::ValueTree unnamed("P");
+        unnamed.setProperty("name", "   ", nullptr);
+        unnamed.setProperty("n", 2, nullptr);
+        root.addChild(unnamed, -1, nullptr);
+        juce::ValueTree good("P");
+        good.setProperty("name", "Good", nullptr);
+        good.setProperty("n", 2, nullptr);
+        juce::Array<juce::var> pts;
+        pts.add(0.5); pts.add(1.0);      // endpoint X gets welded to 0, Y survives
+        pts.add(1.0); pts.add(0.0);
+        good.setProperty("pts", juce::var(pts), nullptr);
+        root.addChild(good, -1, nullptr);
+
+        juce::MemoryOutputStream body;
+        root.writeToStream(body);
+        juce::MemoryOutputStream packed;
+        packed.write("BRPS", 4);                       // CurvePresets container magic
+        packed.writeInt(static_cast<int>(body.getDataSize()));
+        packed.write(body.getData(), static_cast<size_t>(body.getDataSize()));
+        CHECK(file.replaceWithData(packed.getData(), packed.getDataSize()));
+
+        CurvePresets mixed(file);
+        CHECK(mixed.load());
+        CHECK(mixed.numEntries() == 1);
+        CHECK(mixed.indexOf("Broken") == -1);
+        const auto* g = mixed.entry(0);
+        CHECK(g != nullptr && g->name == "Good" && g->count == 2);
+        if (g != nullptr) {
+            CHECK(approx(g->pts[0].x, 0.f));
+            CHECK(approx(g->pts[0].y, 1.f));
+            CHECK(approx(g->pts[1].x, 1.f));
+            CHECK(approx(g->pts[1].y, 0.f));
+        }
+    }
+
+    file.deleteFile();
+}
+
 int main()
 {
     testDefaultState();
@@ -1305,6 +1429,7 @@ int main()
     testSerialization();
     testLegacyVersionsRefused();
     testRingOverflow();
+    testCurvePresetBank();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
