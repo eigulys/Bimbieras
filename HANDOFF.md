@@ -1,4 +1,4 @@
-# Sesijos handoff — „Bimbieras“ (atnaujinta 2026-12-14)
+# Sesijos handoff — „Bimbieras“ (atnaujinta 2026-12-22)
 
 **Tęsiame naujoje sesijoje.** Šis dokumentas — įžanga; visi sprendimai ir detalės žemiau nurodytuose failuose.
 
@@ -45,7 +45,13 @@
   - **Aspect-snap `resized()`** (D10, R12-Q4): off-aspect → **laikomas aukštis**, plotis = `round(H*aspect)` (clamped), `setSize` + `uiEditorResized()`; guard'as `snappedFrom_` (vienas correction vienam host dydžiui) + fit-scale fallback, kad host'as negalėtų sukelti resize kovos ir niekas nebūtų iškirpta. Letterbox nebėra. Preview: 900×500 → **700×700** (`User/ui-check-r9-e5-snap-900x500.png`).
   - `MorphPanel::resized` auto strip'as dabar dalija panelės plotį dinamiškai; `Tests/UiPreview.cpp` shot'ai perkelti į naujus vardus/dydžius.
   - `CMakeLists.txt`: **`juce_add_binary_data` neveikia šitame projekte** — `juceaide` meta „Unhandled exception" dėl ne ASCII kelio („Žirnis"); vietoj to binary data generuojamas CMake (`file(READ ... HEX)` → `build/generated/BimbierasAssets.{h,cpp}`, `copy_if_different` + `CMAKE_CONFIGURE_DEPENDS`).
-- **Sesija uždaryta 2026-12-22 po E5.** Kita sesija: `PLAN.md` **E6** (vartotojo FL 2026 checklist + `install-admin.bat` deploy + dokumentai + push). E5 palieka patikrinti FL'e: ar FL priima `setSize` + `FHD_EditorResized` (aspect-snap), ar `FPD_WindowMinMax` kvadratas gerbiamas, ar tema/logo/LED atrodo kaip mockup, ar ValueBox/LED gradientai nebrangūs repaint'e. **Deploy'as FL'e vis dar senesnis nei HEAD — prieš FL testus `build.bat` + `install-admin.bat`.**
+- **E6 — 🔄 VYKDOMA 2026-12-22** (integracija + dokumentai; laukia vartotojo FL 2026 checklist). Kas padaryta:
+  - `build.bat` žalias (kode pakeitimų nebuvo — ninja „no work to do"), `BimbierasTests.exe` **1814 patikrų / 0 klaidų**, `BimbierasPreview.exe` peržiūrėtas naujais vardais: `User/ui-check-r9-e6-760.png`, `User/ui-check-r9-e6-snap-700.png` (900×500 užklausa → **700×700**, be paraščių), `User/ui-check-r9-e6-matrix-760.png` (Matrix be žymeklio, auto strip).
+  - **Deploy patvirtintas šviežias be UAC:** FL'e įdiegtas DLL **binariškai identiškas** `build\dist\Bimbieras_x64.dll` (`fc /b` — no differences; abu 2026-12-22 20:18, 2 234 368 B) → `install-admin.bat` nereikalingas. Jei FL buvo atidarytas prieš DLL pakeitimą — instanciją pašalinti ir įkelti iš naujo arba restartuoti FL.
+  - Dokumentai sinchronizuoti su E2–E5: `README.md` (1814 patikrų, preview vardai, **miniatiūros click** vietoj „...“, **aspect-snap** vietoj letterbox, **Auto morph** + **ValueBox** naudojimo aprašymai, Matrix žymeklis paslėptas, **E6 checklist** perrašytas pagal `PLAN.md` E6 + 8 rato likučius), `ARCHITECTURE.md` (statusas E0–E5, §3.3 E5 layout/LED/ValueBox/auto strip, pasenusi „plokščia tamsi tema“ pašalinta, §8 + 9 rato empiriniai klausimai), `HANDOFF.md`.
+  - **Laukia vartotojo:** FL 2026 empiriniai testai — `README.md` „Checklist“ (tas pats kaip `PLAN.md` E6 žingsnis 2): tema/logo pagal mockup, aspect-snap FL'e (`setSize` + `FHD_EditorResized`, `FPD_WindowMinMax` kvadratas), LED/freeze, note stack, Matrix instant + perjungimas be šuolio, kreivės galai/presetai/z-order, kamuoliukas + CPU, ValueBox drag/type, .flp v4 + legacy → default, repaint kaina; 8 rato likučiai: RMB meniu, A1–A60 link'inimas, smoothing pojūtis, HiDPI/mojibake. **E1 link eksperimentų kartoti nereikia** (uždaryta 2026-12-15, D12 fallback).
+  - Po rezultatų: smulkūs fix'ai arba ribų fiksavimas → sesijos pabaigoje commit + push `origin/main` (tvarka „Sesijos pabaiga").
+- **Sesija uždaryta 2026-12-22 po E5; E6 pradėta toliau tą pačią dieną.** E5 FL patikros punktai dabar E6 checklist'e (žr. aukščiau).
 
 ## TL;DR būsena (8 ratas)
 
@@ -67,13 +73,13 @@
   9. **Nauja plokščia tema `Source/UI/Theme.h`** (`LookAndFeel_V4` posūkis, `PluginEditor::theme_`): knob = **lankas + rodyklė** be thumb burbulo, linear slider = plona track + stačiakampis thumb, mygtukai/ComboBox/tickbox plokšti. Macro celė: knob centruotas, pavadinimas centruotas po juo, „x“ celės kampe, pasirinkto macro celė paryškinta (`MacroPanel::paint`).
   10. **CurveEditor perkeltas į PluginEditor overlay per visą langą** (siaurame Assignments stulpelyje netilptų); AssignmentPanel turi `setOnEditCurve(k)` callback.
 - **Serializacija: v4** (nuo E2) — `min`/`max` išmesti, eilučių LED (`active`), auto cursor laukai; **v1–v3 failai nekraunami** (grąžinami į default, D6).
-- **Laukia vartotojo (E6)**: deploy (`install-admin.bat`, UAC) + **FL 2026 empiriniai testai** — `PLAN.md` E6 checklist + `README.md` checklist. Svarbiausia po E5: ar FL priima **aspect-snap** (mūsų `setSize` + `FHD_EditorResized`, jokių tuščių zonų), ar `FPD_WindowMinMax` 760×760 kvadratas gerbiamas, ar tema/knob'ai/LED/logo atitinka mockup'ą; anksčiau likę: transform scale pelės/popup'ų korektiškumas, A1–A60 link'inimas, smoothing pojūtis.
+- **Laukia vartotojo (E6)**: **FL 2026 empiriniai testai** — `README.md` „Checklist“ (= `PLAN.md` E6 žingsnis 2). Deploy **jau šviežias** (2026-12-22 patikrinta `fc /b`: FL'e DLL == HEAD build; `install-admin.bat` nereikalingas). Svarbiausia po E5: ar FL priima **aspect-snap** (mūsų `setSize` + `FHD_EditorResized`, jokių tuščių zonų), ar `FPD_WindowMinMax` 700–2000 kvadratas gerbiamas, ar tema/knob'ai/LED/logo atitinka mockup'ą; anksčiau likę: transform scale pelės/popup'ų korektiškumas, A1–A60 link'inimas, smoothing pojūtis.
 - **Žinomas minor lag** (iš 7 rato): armed būsena GUI mirror'uje atsinaujina ≤33 ms (30 fps).
 
 ## Naujos sesijos pradžia
 
-1. Perskaityk šio failo „9 rato būsena“ skiltį + `PLAN.md` (E0–E6 vykdymo planas) + `GRILLING.md` 9 ratą (E3/E4/E5 rezultatai + R10/R11/R12). **E0–E5 padaryti** → tęsk nuo **E6** (vartotojo FL 2026 checklist + deploy + dokumentai + push).
-2. E6 metu reikės vartotojo FL 2026 testų (`PLAN.md` E6 checklist) + deploy (`install-admin.bat`).
+1. Perskaityk šio failo „9 rato būsena“ skiltį + `PLAN.md` (E0–E6 vykdymo planas) + `GRILLING.md` 9 ratą (E3/E4/E5 rezultatai + R10/R11/R12). **E0–E5 padaryti, E6 vykdomas** (build/testai/preview + deploy patikra + dokumentai ✅; laukia vartotojo FL 2026 checklist rezultatų, po jų — fix'ai/ribos + commit/push).
+2. E6 metu reikės vartotojo FL 2026 testų (`README.md` „Checklist“ = `PLAN.md` E6 checklist). Deploy jau šviežias; jei FL buvo atidarytas prieš DLL pakeitimą — restartuoti FL arba perkrauti instanciją.
 3. **SDK iš naujo netyrinėti** — faktai `SDK-RESEARCH*.md` + `FL-NATIVE-PLUGIN-MANUAL.md`.
 4. Leidimų neklausinėti — tik sprendimų neaiškumai (vartotojo nurodymas).
 5. Prieš bet kokį „veikia“ tvirtinimą: `build.bat` + `build\BimbierasTests.exe` (**1814 patikrų** turi būti žali).

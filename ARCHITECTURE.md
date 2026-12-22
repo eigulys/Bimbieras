@@ -1,6 +1,6 @@
 # „Bimbieras“ — architektūra
 
-**Statusas (2026-12-22):** MVP + 2a–2d + 7/8 rato UX pataisymai įgyvendinti; **9 rato E2 (variklio semantika + serializacija v4) ir E3 (kreivės galai + globalūs presetai) įgyvendinti — 1814 unit patikros, 0 klaidų** (D2 LED aktyvatoriai, D3 freeze, D4 natų stekas, D5 Matrix instant + peržiūra be šuolio, D6 v4 be min/max, D7 laisvi kreivės galai editoriuje ir variklyje, D8 preseto bankas `%APPDATA%\Bimbieras`, D9 autonominis X/Y kamuoliukas variklyje, D13 12 point'ų). E1 išvada: channel rack link praradimas = FL riba (žr. `README.md`). **Laukia:** E4 (paneliai: `ValueBox`, auto valdikliai, LED lemputės, Matrix click) ir E5 (FL metal/orange tema, SVG logo, 760×760 layout, aspect-snap be letterbox) įgyvendinti 2026-12-22; lieka E6 (FL checklist + dokumentai). Pagrindinės funkcijos vartotojo patvirtintos veikiančiomis FL 2026 (8 ratas). Remiasi `GRILLING.md` 1–9 ratų + R10–R12 sprendimais ir SDK tyrimais.
+**Statusas (2026-12-22):** MVP + 2a–2d + 7/8 rato UX pataisymai įgyvendinti; **9 rato E2 (variklio semantika + serializacija v4) ir E3 (kreivės galai + globalūs presetai) įgyvendinti — 1814 unit patikros, 0 klaidų** (D2 LED aktyvatoriai, D3 freeze, D4 natų stekas, D5 Matrix instant + peržiūra be šuolio, D6 v4 be min/max, D7 laisvi kreivės galai editoriuje ir variklyje, D8 preseto bankas `%APPDATA%\Bimbieras`, D9 autonominis X/Y kamuoliukas variklyje, D13 12 point'ų). E1 išvada: channel rack link praradimas = FL riba (žr. `README.md`). **E0–E5 įgyvendinti** (E4 paneliai + E5 FL metal/orange tema, SVG logo, 760×760 layout, aspect-snap be letterbox — 2026-12-22); lieka **E6** (vartotojo FL 2026 checklist + dokumentai + push; deploy 2026-12-22 patvirtintas šviežias — DLL FL'e binariškai identiškas HEAD build'ui). Pagrindinės funkcijos vartotojo patvirtintos veikiančiomis FL 2026 (8 ratas). Remiasi `GRILLING.md` 1–9 ratų + R10–R12 sprendimais ir SDK tyrimais.
 
 **Produkto santrauka:** native FL Studio tylus controller generatorius (channel rack instrumentas / Patcher), C++17 x64, FL SDK (`TCPPFruityPlug`) + JUCE 7 tik GUI. 10 macro rankenėlių → priskyrimai (laužtinė perdavimo kreivė) → **60 internal controller assignment point (A1–A60, nuoseklus aktyvavimas)** → FL pusės link'ai į bet kuriuos taikinius. **Snapshotai (25)** = macro vektorių nuotraukos; morph varikliai (A/B scenos + faderis, natų triggeris su velocity→time, morph paviršius **dviem vaizdavimo režimais: laisvas X/Y arba 5×5 matrica**). Standby ~0% CPU (dirty-check). GPL v3.
 
@@ -26,29 +26,31 @@
 ├── Source/
 │   ├── Bridge/                      # FL SDK tiltas (vienintelis sluoksnis, kalbantis su hostu)
 │   │   ├── BimbierasPlugin.h/.cpp   # TCPPFruityPlug posūkis
-│   │   ├── PluginParams.h           # parametrų indeksai / tipai / pavadinimai
-│   │   └── VoiceNotes.h/.cpp        # Pitch→MIDI note, velocity helperiai
+│   │   └── PluginParams.h           # parametrų indeksai / tipai / pavadinimai (outNumber(i)=i+1 → A1–A60)
 │   ├── Engine/                      # matematinis variklis: grynas C++17, be JUCE/FL,
 │   │   │                            # be dinaminės atminties ir lock'ų audio gijoje
-│   │   ├── Capacity.h               # compile-time: 10 macro, 12 assign/macro, 32 snap, 60 Out, 16 curve taškų
-│   │   ├── Curve.h/.cpp             # MVP: presetai; 2d: laužtinė ≤16 taškų + grid
-│   │   ├── Mapping.h/.cpp           # macro→Out: min/max + kreivė, suma + clamp [0,1]
-│   │   ├── Snapshots.h/.cpp         # 32×10 float; capture/recall; niekada „tušti“
-│   │   ├── Morph.h/.cpp             # MVP: A/B lerp; 2a: scenos; 2b: natų morph; 2c: paviršius
-│   │   └── Engine.h/.cpp            # būsenos agregatas, tick(), X/Y cursor glide, lock-free UI↔audio mainai
+│   │   ├── Capacity.h               # compile-time: 10 macro, 12 assign/macro, 25 snap, 60 Out, 16 curve taškų, note stack 128
+│   │   ├── StateTypes.h             # POD būsena: Assignment{out,curve,active,points} (be min/max), Settings (auto laukai), CmdType
+│   │   ├── Curve.h/.cpp             # laužtinė ≤16 taškų + grid, applyCurve (galinių Y laisvi, D7)
+│   │   ├── MorphSurface.h/.cpp      # Delaunay Free paviršius + 5×5 Matrix (D5)
+│   │   └── Engine.h/.cpp            # būsenos agregatas, tick(), X/Y glide, note stack (D4), auto ball (D9), freeze (D3), lock-free UI↔audio
 │   ├── State/
-│   │   └── Persistence.h/.cpp       # ValueTree schema v3 + versija + bloko ilgis (GUI thread)
+│   │   └── Persistence.h/.cpp       # ValueTree schema v4 + versija + bloko ilgis (GUI thread; v1–v3 → default)
+│   ├── Assets/
+│   │   └── bimbieras.svg            # logo (D11) → CMake binary data (build/generated/BimbierasAssets.*)
 │   └── UI/                          # JUCE sluoksnis (anglų kalba)
-│       ├── Theme.h                  # plokščia tamsi tema: knob lankas+rodyklė, slider/button/combo
-│       ├── PluginEditor.h/.cpp      # root Component, content_ proporcingas scale, layout, 30 fps timer
-│       ├── MacroPanel.h/.cpp        # rankenėlės + „+“ / trynimas, celės highlight
-│       ├── AssignmentPanel.h/.cpp   # A# + kreivės miniatiūra + „...“ / „x“ (be min/max, be collapse)
-│       ├── SnapshotPanel.h/.cpp     # Free/Matrix morph paviršius, Save to.../Update/Delete/„+“
-│       ├── MorphPanel.h/.cpp        # Load A/B armed + faderis (be skaitinio langelio)
-│       ├── OutPanel.h/.cpp          # viršutinė juosta: „Assignment points“ spinbox A1..N
-│       ├── NotesPanel.h/.cpp        # natų triggeris, velocity→time
-│       ├── CurveEditor.h/.cpp       # laužtinės redaktorius (PluginEditor overlay per visą langą)
-│       ├── CurvePresets.h/.cpp      # globalus kreivių bankas %APPDATA%\Bimbieras\curve_presets.bin (≤99, D8)
+│       ├── Theme.h                  # E5 FL metal/orange tema: palette, fillPanel/fillWell, knob tick'ai+lankas, LED glow
+│       ├── PluginEditor.h/.cpp      # root Component, content_ vienodas scale + aspect-snap resize, logo, CurveEditor overlay, 30 fps timer
+│       ├── MacroPanel.h/.cpp        # visi 10 knob visada + LedButton (SetMacroActive), celės highlight
+│       ├── AssignmentPanel.h/.cpp   # 12 fiksuotų eilučių: A# + miniatiūra (click → editorius) + LedButton (be min/max, be „+“/„x“)
+│       ├── SnapshotPanel.h/.cpp     # Free/Matrix morph paviršius, Save to.../Update/Delete/„+“; Matrix: žymeklis paslėptas, click = instant
+│       ├── MorphPanel.h/.cpp        # Load A/B armed + faderis + „Auto“ LED + Speed/Inertia/Spin ValueBox (D9)
+│       ├── OutPanel.h/.cpp          # viršutinė juosta: „Assignment points“ spinbox A1..N (default 12)
+│       ├── NotesPanel.h/.cpp        # natų triggeris, velocity→time, Time/Min/Max ValueBox
+│       ├── CurveEditor.h/.cpp       # laužtinės redaktorius (overlay per visą langą) + presetų eilutė (Save/Apply/Del, inline vardas)
+│       ├── CurvePresets.h/.cpp      # globalus kreivių bankas %APPDATA%\Bimbieras\curve_presets.bin (≤99, D8, „BRPS“ antraštė)
+│       ├── ValueBox.h/.cpp          # drag/type skaitinis laukas (E4): drag + Shift ×0.1, double-click → inline TextEditor
+│       ├── LedButton.h              # header-only lemputė (E4): ON užpildyta + glow (E5), OFF tamsus lizdas
 │       └── MenuSlider.h             # MenuSlider/MenuButton RMB → FL param meniu
 ├── Tests/
 │   ├── EngineTests.cpp              # mapping, curves, morph, smoothing glide, serializacija, presetų bankas (1814)
@@ -136,11 +138,11 @@
 
 - **Proporcingai keičiamas dydis** (bazė **760×760**, min 700×700, max 2000×2000, fiksuotas kraštinių santykis 1.0): visas UI gyvena `content_` komponente, išdėstytame baziniame dydyje; `resized()` taiko vienodą `AffineTransform::scale(s)` (+ centravimo transliacija), todėl panelės, šriftai ir rankenėlės scale'inasi kartu, neišsitempdamos. Kitokio santykio host langas **snap'inamas** prie turinio santykio (**laikant aukštį**, R12-Q4: `setSize` į `round(H*aspect)` plotį, clamped į min/max, + `FHD_EditorResized`) — **letterbox'o nebėra** (D10). Apsauga nuo resize kovos su host'u: `snappedFrom_` leido **vieną** correction'ą vienam unikaliam host dydžiui; jei host'as dydį grąžina atgal, naudojamas fit-scale (`min(W/kW, H/kH)` + centravimas), todėl jokia UI dalis niekada nebūna iškirpta. `FPD_WindowMinMax` (RECT min/max + POINT žingsnis 1) + `ResizableCornerComponent` kampinis gripperis; plugin-driven resize → `FHD_EditorResized`; host-driven resize → atsarginis `GetClientRect` sinchronizavimas 30 fps timer'yje.
 - **Tema (E5):** `Source/UI/Theme.h` — FL stiliaus `palette` (window `#23262b`, panelių gradientas, well, akcentas `#f58223`, metaliniai knob'ai) + `fillPanel()`/`fillWell()` helperiai, kuriuos naudoja visi paneliai; `LookAndFeel` perduoda spalvas per ColourId (ir `LedButton::OnColourId`/`OffColourId`). Logo: `Source/Assets/bimbieras.svg` → CMake binary data → **rasterizuojamas vieną kartą** ir piešiamas `LogoBox` (`RectanglePlacement::centred`), viršutinėje juostoje vietoj teksto.
-- **Sekcijos:** viršutinė juosta (pavadinimas + **Assignment points** spinbox + Smoothing), Macro (rankenėlės), Assignments (kairė, siaura ~210 px), Morph (dešė: A/B scenos + snapshotai + notos). **Sutraukimo nebėra** — viskas telpa baziniame dydyje.
+- **Sekcijos (E5 layout, bazė 760×760):** viršutinė juosta (**SVG logo** kairėje + **Assignment points** spinbox + Smoothing slider), Macro eilė `(8,40,744,104)`; kairė: Assignments `(8,148,210,466)` + **Note trigger** `(8,620,210,132)`; dešinė: Morph A-B `(226,148,526,96)` (A/B + auto strip) + Snapshots/Morph `(226,250,526,502)`. **Sutraukimo nebėra** — viskas telpa baziniame dydyje.
 - **RMB kontekstinis meniu** ant automatizuojamų valdiklių → `FHD_ShowStandardParamMenu` (Link to controller / Create automation / Edit events): macro rankenėlės, AB faderis, Load A/B mygtukai, Morph X/Y (per paviršiaus RMB meniu). Taip parametrai pasiekiami tiesiogiai iš channel rack, ne tik per Patcher.
-- Macro langeliai: **visi 10 visada** (be „+“/„x“, D2), kiekvieno kampinis **LED** = aktyvatorius (`SetMacroActive`; galutinė LED grafika — E4/E5), neaktyvus macro pilkšvas, bet drag'insamas; pasirinkto macro celė paryškinta. Point valdymas — **skaičiaus langelis su up/down rodyklėmis + rankinis įvedimas** (`Slider::IncDecButtons`, editable) viršutinėje juostoje, nuoseklus A1..N (default 12).
-- Priskyrimų eilutė: **A# selector / kreivės miniatiūra / „...“ / LED** — 12 fiksuotų eilučių, jokių „+“/„x“. **Min/Max pašalinti visiškai** (engine ir failuose, D6) — diapazoną ir invertavimą formuoja kreivė (galinių taškų Y laisvi, D7). **Formos presetų dropdown eilutėje pašalintas** — forma redaguojama tik „...“ laužtinėje, kurios apačioje yra **globalus presetų bankas** (D8): ComboBox + Save/Apply/Del, inline vardo laukas (R10), ≤99 vardinti `%APPDATA%\Bimbieras\curve_presets.bin` (ne `.flp` — presetai bendri visiems projektams/macro'ams; kopija į kitą macro = atidaryk jo kreivę ir Apply). Redaktorius atsidaro **per visą langą** (`PluginEditor` overlay).
-- **Plokščia tamsi tema** (`Source/UI/Theme.h`, `LookAndFeel_V4` posūkis): knobs lankas+rodyklė, linear slideriai plona track + stačiakampis thumb, mygtukai plokšti rounded rect, ComboBox/tickbox plokšti.
+- Macro langeliai: **visi 10 visada** (be „+“/„x“, D2), kiekvieno kampinis **LED** = aktyvatorius (`SetMacroActive`; `LedButton` lemputė, ON = orange + glow, E4/E5), neaktyvus macro pilkšvas, bet drag'insamas; pasirinkto macro celė paryškinta (orange, R12-Q5). Point valdymas — **skaičiaus langelis su up/down rodyklėmis + rankinis įvedimas** (`Slider::IncDecButtons`, editable) viršutinėje juostoje, nuoseklus A1..N (default 12).
+- Priskyrimų eilutė: **A# selector / kreivės miniatiūra / LED** — 12 fiksuotų eilučių, jokių „+“/„x“/„...“ (E4: **miniatiūros click** atidaro redaktorių). **Min/Max pašalinti visiškai** (engine ir failuose, D6) — diapazoną ir invertavimą formuoja kreivė (galinių taškų Y laisvi, D7). **Formos presetų dropdown eilutėje pašalintas** — forma redaguojama tik laužtinėje, kurios apačioje yra **globalus presetų bankas** (D8): ComboBox + Save/Apply/Del, inline vardo laukas (R10), ≤99 vardinti `%APPDATA%\Bimbieras\curve_presets.bin` (ne `.flp` — presetai bendri visiems projektams/macro'ams; kopija į kitą macro = atidaryk jo kreivę ir Apply). Redaktorius atsidaro **per visą langą** (`PluginEditor` overlay).
+- **ValueBox** (`Source/UI/ValueBox.h/.cpp`, E4): drag/type skaitinis laukas — NotesPanel Time/Min/Max ir MorphPanel Speed/Inertia/Spin; `mouseDrag` (sens vienetų/px, Shift ×0.1), double-click → inline `TextEditor` (Enter/focus-loss commit, Esc cancel), pritemdymas per `enablementChanged`, `isBusy()` saugo nuo mirror persirašymo tempo metu. MorphPanel apačioje **„Auto“ `LedButton`** + 3 ValueBox → `Settings.autoMorphOn/autoSpeed/autoInertia/autoSpin` (D9).
 - Snapshot semantika: **„+“** = naujas iš esamų macro; **„Save to...“** = pasirinkti snapshotą ir įrašyti esamas padėtis; **„Update“** = perrašyti pasirinktą; **paspaudimas ant snapshot** = pasirinkti + morph į jį — **Free**: sklandus (`MorphTime`, smoothstep), **Matrix**: **instant** (D5); armed atveju — įkrauna į A/B sceną. Atskiro „Load“ mygtuko nebėra.
 - Morph paviršius: **Free / Matrix** perjungimas; Matrix = fiksuota 5×5 gardelė (S1 viršuje kairėje … S25 apačioje dešinėje), laisvi x/y išlieka būsenoje; **perjungus vaizdą macro NEPERSKAIČIUOJAMI** (D5) — paviršius perskaičiuojamas kitam žymeklio judesiui, o `evaluateSurface()` Free režime vykdomas tik peržiūrai esant 0.
 - A/B scenos: **„Load A“ / „Load B“ armed mygtukai** vietoj dropdown; paspaudus → armed, tada snapshot paspaudimas arba MIDI nata įkrauna į sceną ir mygtukas pats deaktyvuojasi; antras paspaudimas = atšaukti.
@@ -253,3 +255,4 @@ Unit testai: **288 patikros, 0 klaidų** (`testSmoothingAndStandby`, `testSmooth
 - Slide notes bonus (`FinalLevels.Pitch`) — tik empirinis testas 2b, be pažado.
 - **Nauji UX empiriniai klausimai (7.1):** ar FL 2026 gerbia `FPD_WindowMinMax` (border drag) ir `FHD_EditorResized` (gripperis); ar `FHD_ShowStandardParamMenu` rodo standartinį meniu channel rack instancijai; ar `/utf-8` + ASCII pašalina mojibake. Jei `FPD_WindowMinMax` neveiks — kampinis gripperis yra atsarginis plugin-driven kelias.
 - **Nauji empiriniai klausimai (7.2):** ar JUCE `AffineTransform` scale korektiškai veikia FL native HWND'e (pelės hit-test, ComboBox/PopupMenu padėtys, repaint); ar letterbox paraštės priimtinos kitokio santykio FL langui; ar A1–A60 vardai matosi *Link to controller* sąraše (esami „Out N“ link'ai nutrūksta); ar smoothing glide'as jaučiasi tik ant X/Y, o macro/fader instant.
+- **9 rato empiriniai klausimai (E6, 2026-12-22):** ar FL priima mūsų `setSize` + `FHD_EditorResized` aspect-snap'ui (jei ne — veikia fit-scale fallback'as, R12-Q3); ar `FPD_WindowMinMax` 700–2000 kvadratas gerbiamas; ar tema/logo/LED atitinka mockup'ą; ar `ValueBox`/`LedButton` gradientai nebrangūs FL repaint'e; freeze/note stack/Matrix instant/kamuoliukas FL'e; `.flp` v4 save/reload ir legacy → default. Letterbox klausimas (7.2) nebeaktualus — D10/E5 jį pašalino. Pilnas checklist — `README.md`.

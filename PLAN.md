@@ -210,6 +210,14 @@ Failai: `Source/UI/Theme.h`, `PluginEditor.h/.cpp`, `OutPanel` pozicija, `CMakeL
 
 **Priėmimas:** viskas žalia, dokumentai atnaujinti, push padarytas, FL checklist rezultatai užfiksuoti.
 
+### E6 rezultatas (2026-12-22) — 🔄 VYKDOMA, laukia vartotojo FL testų
+
+1. ✅ `build.bat` žalias; `BimbierasTests.exe` **1814/0**; preview peržiūrėtas naujais vardais (`User/ui-check-r9-e6-760.png`, `-e6-snap-700.png` — 900×500 → 700×700 be paraščių, `-e6-matrix-760.png`).
+2. ✅ **Deploy jau šviežias** — FL'e įdiegtas DLL binariškai identiškas `build\dist` (`fc /b`, abu 2026-12-22 20:18) → `install-admin.bat`/UAC nereikalingas. Jei FL buvo atidarytas prieš DLL pakeitimą — restartuoti FL arba perkrauti instanciją.
+3. ⏳ **Vartotojo FL 2026 checklist** (`README.md` „Checklist" = žingsnio 2 sąrašas + 8 rato likučiai). E1 link eksperimentai **nekartojami** (uždaryti 2026-12-15, D12 fallback).
+4. ✅ Dokumentai: `README.md` (naudojimas: LED/freeze, presetai, auto morph, ValueBox, Matrix, aspect-snap; E6 checklist; 1814 patikrų), `ARCHITECTURE.md` (§3.3 E5 layout/tema/ValueBox, §8 9 rato klausimai), `HANDOFF.md` (E6 būsena). `GRILLING.md` — naujų sprendimų šioje sesijoje nebuvo (9 ratas + R10–R12 jau užfiksuoti).
+5. ⏳ Git commit + push — po FL rezultatų (arba sesijos pabaigoje).
+
 ---
 
 ## Agentų suvestinė
