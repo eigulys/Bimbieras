@@ -182,9 +182,10 @@ Failai: `Source/UI/Theme.h`, `PluginEditor.h/.cpp`, `OutPanel` pozicija, `CMakeL
 4. **layoutBase()** pagal plano skaičius (macro `8,40,744,104`; assign `8,148,210,466`; notes `8,620,210,132`; morph `226,148,526,96`; snap `226,250,526,502`), AssignmentPanel pitch = `(466−28−8)/12 = 35`, miniatiūra 20 px.
    **Nuokrypis:** plano `smoothingLabel_ (W−352)` krito ant `outPanel_` (190…440), todėl perkelta: label `(448,10,96,20)`, slider `(546,6,206,26)`.
 5. **Aspect-snap resize** (D10): `resized()` — jei `|W/aspect − H| > 1` px, laikomas plotis, aukštis = `round(W/aspect)` (clamped į min/max, tada plotis peraskaičiuojamas iš aukščio), `setSize()` → antras `resized()` praėjimas jau tenka epsilon'ui → `uiEditorResized()` (FL pritaiko rėmelį per `FHD_EditorResized`).
+   **Nuokrypis (R12-Q4, vartotojas):** kryptis pakeista į **prieingą — laikomas AUKŠTIS, plotis = `round(H*aspect)`**, kad tempus FL langą plačiai-žemai langas niekada neiššoktų už ekrano. 900×500 → idealW 500 → clamp į min 700 → **700×700**.
    **Nuokrypis (loop guard):** plano „epsilon + `lastNotifiedSize_`" nepakanka — jei host'as atmeta mūsų `setSize` ir grąžina tą patį off-aspect dydį, prasidėtų resize kova. Dabar guard'as yra `snappedFrom_`: **vienas** correction'as vienam unikaliam host dydžiui; pakartotinai gavus tą patį dydį snap'inama nebemėginant, o turinys scale'inamas `min(W/kW, H/kH)` su centravimu (t. y. viskas matoma, jokių iškirptų dalių, tik laikinas offset'as). Santykiui sutampant offset'ai sub-pikseliniai → tuščių zonų nėra.
 6. **`MorphPanel::resized`** auto strip'as perskaičiuojamas dinamiškai (3 label+box poros dalijasi likusiu pločiu) — 526 px panelėje nereikia rankinių x'ų.
-7. **`Tests/UiPreview.cpp`**: shot'ai perkelti į 760×760 / 1140×1140 / 900×500 (off-aspect) su naujais vardais.
+7. **`Tests/UiPreview.cpp`**: shot'ai perkelti į 760×760 / 1140×1140 / off-aspect `User/ui-check-r9-e5-snap-900x500.png` (naujas vardas, kad media cache negrąžintų seno 900×900 vaizdo) — išvestis **700×700**.
 
 **Lauko E6 patikra (negalima patikrinti be FL):** ar FL priima mūsų `setSize` + `FHD_EditorResized` (jei ne — veikia fit-scale fallback'as), ar `FPD_WindowMinMax` 760×760 kvadratas gerbiamas, ar logo/tema atrodo kaip mockup, ar `ValueBox`/`LedButton` gradientai nebrangūs FL repaint'e.
 

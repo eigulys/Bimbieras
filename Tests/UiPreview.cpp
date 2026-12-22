@@ -148,10 +148,11 @@ int main()
         const juce::File root = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
                                     .getParentDirectory().getParentDirectory();
         // E5: base 760x760, uniform scale-up, and an off-aspect host size that
-        // must snap to the content ratio instead of letterboxing (D10).
+        // must snap to the content ratio (keeping the height, R12-Q4) instead of
+        // letterboxing: 900x500 -> 700x700 (700 is the minimum width).
         shot(editor, 760, 760, root.getChildFile("User/ui-check-r9-final-760.png"));
         shot(editor, 1140, 1140, root.getChildFile("User/ui-check-r9-final-1140.png"));
-        shot(editor, 900, 500, root.getChildFile("User/ui-check-r9-final-900x500.png"));
+        shot(editor, 900, 500, root.getChildFile("User/ui-check-r9-e5-snap-900x500.png"));
 
         // E4 panels: turn on the autonomous cursor so the MorphPanel auto strip
         // (lamp + Speed/Inertia/Spin ValueBoxes) is populated in the shot.

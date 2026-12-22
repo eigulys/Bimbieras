@@ -656,7 +656,11 @@ E5 (tema + logo + 760×760 + aspect-snap) turėjo tris vietas, kur plano tekstas
 ❓ **R12-Q3** — Aspect-snap loop guard: plane rašyta „epsilon 1 px + `lastNotifiedSize_`". To nepakanka?
 **Sprendimas:** `lastNotifiedSize_` sargo tik `FHD_EditorResized` siuntimą, ne patį `setSize` ciklą. Jei FL atmeta mūsų dydį ir atsiunčia tą patį off-aspect dydį, `resized()` su epsilon guard'u vėl ir vėl `setSize`'intų → resize kova su host'u. Dabar: `snappedFrom_` (vienas correction'as vienam unikaliam host dydžiui) + **fit-scale fallback'as** (`min(W/kW, H/kH)` su centravimu), kad net ir atmestu atveju niekur nebūtų iškirpta. Santykiui sutampant offset'ai sub-pikseliniai → D10 reikalavimas „jokių tuščių zonų" galioja normaliu keliu.
 
+❓ **R12-Q4** — Aspect-snap kryptis: kai FL langas plačius ir žemas (900×500), kurį matmenį laikyti?
+**Atsakymas (vartotojas, 2026-12-22):** **laikyti aukštį** (900×500 → 500×500, čia dar per min 700 → **700×700**), ne plotį, kaip siūlė `PLAN.md`. Langas niekada neiššoka už ekrano; kaina — UI sumažėja, bet fit-scale fallback'u viskas lieka matoma.
+
 **Kitos E5 detalės (be vartotojo įsikišimo, pagal D1 mockup):**
+- Patvirtinta (R12-Q5/Q6): pasirinkto macro celės **orange** highlight'as paliekamas (nors mockup rodo pilką), logo dydis `(10,4,170,36)` ≈ 100×36 **pakankamas** — viršutinės juostos nekeičiame.
 - Vykdymo metu rastas **8 rato bug'as**: `Theme::drawRotarySlider` rodyklę skaičiavo `toAngle − π/2`, nors JUCE rotary kampai matuojami ekrano koordinačių sistemoje (0 = 3 val., π/2 = 6 val.) — rodyklė rodė statmenai reikšmės lankui (matyti `ui-check-r9-panels-760.png` prieš E5: M1=0,30 rodyklė žiūrėjo į 7:30, lankas prasideda 10:30). Pataisyta į `cos/sin(toAngle)`.
 - `PLAN.md` „smoothingLabel_ (W−352)" 760 pločio bazėje krito ant `outPanel_` (190…440) → perkelta į `(448,10)` / slider `(546,6,206,26)`.
 - Pasirinkto macro celės highlight'as padarytas **orange** (mockup rodo neutralią pilką); tai laisvas E5 akcento nuoseklumo sprendimas — jei E6 FL peržiūroje nepatiks, keičiama `MacroPanel::paint` (2 eilutės).

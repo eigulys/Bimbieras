@@ -137,18 +137,18 @@ void PluginEditor::resized()
     const double aspect = static_cast<double>(kWidth) / static_cast<double>(kHeight);
     int W = getWidth(), H = getHeight();
 
-    // Aspect snap (D10) instead of letterboxing: correct the window to the
-    // content ratio, keeping the width; if that overshoots the limits the
-    // height wins and the width follows. snappedFrom_ is the loop guard - the
-    // same off-aspect size is only corrected once, so a host that pushes the
-    // size back cannot start a resize fight.
-    const double idealH = static_cast<double>(W) / aspect;
-    if (std::abs(idealH - static_cast<double>(H)) > 1.0) {
+    // Aspect snap (D10) instead of letterboxing: keep the HEIGHT and shrink the
+    // width to the content ratio (R12-Q4: the window must never grow past what
+    // the user dragged). Clamped to the size limits, then re-derived.
+    // snappedFrom_ is the loop guard - the same off-aspect size is only
+    // corrected once, so a host that pushes the size back cannot start a fight.
+    const double idealW = static_cast<double>(H) * aspect;
+    if (std::abs(idealW - static_cast<double>(W)) > 1.0) {
         const juce::Point<int> incoming(W, H);
         if (incoming != snappedFrom_) {
             snappedFrom_ = incoming;
-            const int h = juce::jlimit(kMinHeight, kMaxHeight, static_cast<int>(std::lround(idealH)));
-            const int w = juce::jlimit(kMinWidth, kMaxWidth, static_cast<int>(std::lround(h * aspect)));
+            const int w = juce::jlimit(kMinWidth, kMaxWidth, static_cast<int>(std::lround(idealW)));
+            const int h = juce::jlimit(kMinHeight, kMaxHeight, static_cast<int>(std::lround(w / aspect)));
             if (w != W || h != H) {
                 setSize(w, h);
                 return;
