@@ -1,4 +1,5 @@
 #include "ValueBox.h"
+#include "UI/Theme.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -82,13 +83,10 @@ void ValueBox::enablementChanged()
 void ValueBox::paint(juce::Graphics& g)
 {
     const auto b = getLocalBounds().toFloat().reduced(0.5f);
-    g.setColour(juce::Colour(0xff26262a));
-    g.fillRoundedRectangle(b, 3.f);
-    g.setColour(juce::Colour(0xff55555a));
-    g.drawRoundedRectangle(b, 3.f, 1.f);
+    fillWell(g, b, 3.f);
 
     if (!editing_) {
-        g.setColour(isEnabled() ? juce::Colours::lightgrey : juce::Colour(0xff6a6a72));
+        g.setColour(isEnabled() ? palette::text() : palette::textDim().withMultipliedAlpha(0.6f));
         g.setFont(juce::Font(12.0f));
         g.drawText(displayText(), b.reduced(5.f, 0.f).toNearestInt(),
                    juce::Justification::centredRight);

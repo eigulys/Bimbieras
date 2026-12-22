@@ -1,4 +1,5 @@
 #include "SnapshotPanel.h"
+#include "UI/Theme.h"
 
 namespace bimbieras {
 
@@ -9,18 +10,18 @@ SnapshotPanel::SnapshotPanel(BimbierasPlugin& plugin)
 
     title_.setText("Snapshots / Morph", juce::dontSendNotification);
     title_.setFont(juce::Font(13.0f, juce::Font::bold));
-    title_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+    title_.setColour(juce::Label::textColourId, palette::text());
     addAndMakeVisible(title_);
 
     freeView_.setButtonText("Free");
     freeView_.setTooltip("Free X/Y placement - drag the snapshot nodes");
-    freeView_.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff5a7a3a));
+    freeView_.setColour(juce::TextButton::buttonOnColourId, palette::accentDim());
     freeView_.onClick = [this] { setView(0); };
     addAndMakeVisible(freeView_);
 
     matrixView_.setButtonText("Matrix");
     matrixView_.setTooltip("Fixed 5x5 grid, snapshots in order (S1 top-left)");
-    matrixView_.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff5a7a3a));
+    matrixView_.setColour(juce::TextButton::buttonOnColourId, palette::accentDim());
     matrixView_.onClick = [this] { setView(1); };
     addAndMakeVisible(matrixView_);
 
@@ -58,30 +59,40 @@ SnapshotPanel::SnapshotPanel(BimbierasPlugin& plugin)
 
 void SnapshotPanel::paint(juce::Graphics& g)
 {
-    g.setColour(juce::Colour(0xff3a3a3e));
-    g.fillRoundedRectangle(getLocalBounds().toFloat(), 6.0f);
+    fillPanel(g, getLocalBounds().toFloat());
 
     const auto surf = surfaceBounds();
-    g.setColour(juce::Colour(0xff26262a));
-    g.fillRect(surf);
-    g.setColour(juce::Colour(0xff55555a));
-    g.drawRect(surf);
+    fillWell(g, surf, 2.f);
+
+    // Faint 5x5 grid so both views share the same visual frame.
+    g.setColour(palette::panelBorder().withMultipliedAlpha(0.14f));
+    for (int i = 1; i < kMatrixSide; ++i) {
+        const float fx = surf.getX() + surf.getWidth() * (static_cast<float>(i) / kMatrixSide);
+        const float fy = surf.getY() + surf.getHeight() * (static_cast<float>(i) / kMatrixSide);
+        g.drawLine(fx, surf.getY(), fx, surf.getBottom(), 1.f);
+        g.drawLine(surf.getX(), fy, surf.getRight(), fy, 1.f);
+    }
+    g.setColour(palette::panelEdge().withMultipliedAlpha(0.8f));
+    g.drawRect(surf.toNearestInt(), 1);
 
     g.setFont(juce::Font(10.0f));
     if (cached_.settings.morphView == 1) {
         for (int i = 0; i < kMaxSnapshots; ++i) {
             const auto r = cellRect(i).reduced(2.f);
             const bool on = (cached_.snapshotActive & (1u << i)) != 0;
+            const bool sel = i == selected_;
             if (on) {
-                g.setColour(i == selected_ ? juce::Colour(0xff3f5a2a) : juce::Colour(0xff33333a));
-                g.fillRect(r);
-                g.setColour(i == selected_ ? juce::Colour(0xff9fd66b) : juce::Colour(0xff6a6a72));
-                g.drawRect(r);
-                g.setColour(juce::Colours::lightgrey);
+                g.setColour(sel ? palette::accent().withMultipliedAlpha(0.22f)
+                                : palette::cellIdle());
+                g.fillRoundedRectangle(r, 3.f);
+                g.setColour(sel ? palette::accent()
+                                : palette::wellBorder().withMultipliedAlpha(0.7f));
+                g.drawRoundedRectangle(r, 3.f, 1.f);
+                g.setColour(sel ? palette::text() : palette::textDim());
                 g.drawText("S" + juce::String(i + 1), r.toNearestInt(), juce::Justification::centred);
             } else {
-                g.setColour(juce::Colour(0xff2c2c32));
-                g.drawRect(r);
+                g.setColour(palette::panelBorder().withMultipliedAlpha(0.15f));
+                g.drawRoundedRectangle(r, 3.f, 1.f);
             }
         }
     } else {
@@ -89,9 +100,17 @@ void SnapshotPanel::paint(juce::Graphics& g)
             if ((cached_.snapshotActive & (1u << i)) == 0)
                 continue;
             const auto p = toScreen(cached_.snapshots[i].x, cached_.snapshots[i].y);
-            g.setColour(i == selected_ ? juce::Colour(0xff9fd66b) : juce::Colour(0xff8a8a90));
+            const bool sel = i == selected_;
+            if (sel) {
+                g.setGradientFill(juce::ColourGradient(palette::accent().withMultipliedAlpha(0.45f),
+                                                       p.x, p.y,
+                                                       palette::accent().withAlpha(0.f),
+                                                       p.x + 14.f, p.y, true));
+                g.fillEllipse(p.x - 14.f, p.y - 14.f, 28.f, 28.f);
+            }
+            g.setColour(sel ? palette::accent() : palette::textDim());
             g.fillEllipse(p.x - 6.f, p.y - 6.f, 12.f, 12.f);
-            g.setColour(juce::Colours::lightgrey);
+            g.setColour(palette::text());
             g.drawText("S" + juce::String(i + 1),
                        static_cast<int>(p.x) + 8, static_cast<int>(p.y) - 7, 30, 14,
                        juce::Justification::left);
@@ -101,10 +120,10 @@ void SnapshotPanel::paint(juce::Graphics& g)
     // The morph cursor lives only in the Free view; Matrix hides it (D5).
     if (cached_.settings.morphView == 0) {
         const auto c = toScreen(cached_.morphX, cached_.morphY);
-        g.setColour(juce::Colours::white);
-        g.drawEllipse(c.x - 5.f, c.y - 5.f, 10.f, 10.f, 1.5f);
-        g.drawLine(c.x - 9.f, c.y, c.x + 9.f, c.y, 1.0f);
-        g.drawLine(c.x, c.y - 9.f, c.x, c.y + 9.f, 1.0f);
+        g.setColour(palette::accent());
+        g.drawEllipse(c.x - 6.f, c.y - 6.f, 12.f, 12.f, 1.5f);
+        g.drawLine(c.x - 11.f, c.y, c.x + 11.f, c.y, 1.0f);
+        g.drawLine(c.x, c.y - 11.f, c.x, c.y + 11.f, 1.0f);
     }
 }
 

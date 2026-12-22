@@ -1,4 +1,5 @@
 #include "OutPanel.h"
+#include "UI/Theme.h"
 
 namespace bimbieras {
 
@@ -7,7 +8,7 @@ OutPanel::OutPanel(BimbierasPlugin& plugin)
 {
     label_.setText("Assignment points", juce::dontSendNotification);
     label_.setFont(juce::Font(12.0f));
-    label_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+    label_.setColour(juce::Label::textColourId, palette::text());
     addAndMakeVisible(label_);
 
     count_.setSliderStyle(juce::Slider::IncDecButtons);
@@ -25,7 +26,7 @@ OutPanel::OutPanel(BimbierasPlugin& plugin)
     addAndMakeVisible(count_);
 
     info_.setFont(juce::Font(11.0f));
-    info_.setColour(juce::Label::textColourId, juce::Colour(0xff909098));
+    info_.setColour(juce::Label::textColourId, palette::textDim());
     info_.setTooltip("Link a target: right-click it -> Link to controller -> Internal controller -> Bimbieras A#.");
     addAndMakeVisible(info_);
 }

@@ -17,7 +17,8 @@ namespace bimbieras {
 // The whole UI is laid out once at the base size (kWidth x kHeight) inside
 // content_; resizing scales that component uniformly (AffineTransform), so
 // panels, fonts and knobs keep their proportions instead of stretching.
-// Host resizes with a different aspect ratio letterbox (centre) the content.
+// A host window with a different ratio is snapped back to the content aspect
+// (round 9, D10) instead of being letterboxed.
 class PluginEditor : public juce::Component, private juce::Timer {
 public:
     explicit PluginEditor(BimbierasPlugin& plugin);
@@ -27,15 +28,15 @@ public:
     void resized() override;
 
     // Dev-only hook for BimbierasPreview (renders the curve overlay offscreen);
-    // the plugin itself reaches the editor through AssignmentPanel's "..." row.
+    // the plugin itself reaches the editor through AssignmentPanel's row lamp.
     void showCurveEditorForPreview(int macro, int row, bool presetSaveRow = false);
 
     static constexpr int kWidth  = 760;
-    static constexpr int kHeight = 600;
+    static constexpr int kHeight = 760;
     static constexpr int kMinWidth  = 700;
-    static constexpr int kMinHeight = 553;
+    static constexpr int kMinHeight = 700;
     static constexpr int kMaxWidth  = 2000;
-    static constexpr int kMaxHeight = 1579;
+    static constexpr int kMaxHeight = 2000;
 
 private:
     struct Content : juce::Component {
@@ -43,11 +44,25 @@ private:
         void resized() override { if (onResized) onResized(); }
     };
 
+    // Brand mark (D11): the embedded SVG is rasterized once at construction and
+    // then drawn aspect-fit, so repainting the top bar stays cheap.
+    struct LogoBox : juce::Component {
+        void setImage(juce::Image img) { image_ = std::move(img); repaint(); }
+        void paint(juce::Graphics& g) override
+        {
+            if (image_.isValid())
+                g.drawImage(image_, getLocalBounds().toFloat(), juce::RectanglePlacement::centred);
+        }
+    private:
+        juce::Image image_;
+    };
+
     void timerCallback() override;
     void selectMacro(int m);
     void layoutBase();
     void openCurve(int k);
     void syncNativeSize();
+    void buildLogo();
 
     BimbierasPlugin& plugin_;
     Theme theme_;
@@ -55,9 +70,10 @@ private:
     float cachedOuts_[kMaxOuts] = {};
     int selectedMacro_ = 0;
     juce::Point<int> lastNotifiedSize_;
+    juce::Point<int> snappedFrom_;   // last off-aspect host size we corrected (loop guard)
 
     Content content_;
-    juce::Label title_;
+    LogoBox logo_;
     juce::Label smoothingLabel_;
     juce::Slider smoothingSlider_;
 

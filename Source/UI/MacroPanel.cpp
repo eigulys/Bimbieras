@@ -1,4 +1,5 @@
 #include "MacroPanel.h"
+#include "UI/Theme.h"
 
 namespace bimbieras {
 
@@ -11,14 +12,12 @@ MacroPanel::MacroPanel(BimbierasPlugin& plugin, std::function<void(int)> onSelec
         knobs_[i].setRange(0.0, 1.0, 0.001);
         knobs_[i].setDoubleClickReturnValue(true, 0.0);
         knobs_[i].addListener(this);
-        knobs_[i].setColour(juce::Slider::rotarySliderFillColourId, juce::Colour(0xff9fd66b));
-        knobs_[i].setColour(juce::Slider::thumbColourId, juce::Colour(0xffd0d0d0));
         knobs_[i].setTooltip("Macro " + juce::String(i + 1) + " - right-click to link / automate");
         knobs_[i].onContextMenu = [this, i] { plugin_.uiShowParamMenu(i); };
         addAndMakeVisible(knobs_[i]);
 
         labels_[i].setButtonText("M" + juce::String(i + 1));
-        labels_[i].setColour(juce::TextButton::textColourOffId, juce::Colours::lightgrey);
+        labels_[i].setColour(juce::TextButton::textColourOffId, palette::text());
         labels_[i].onClick = [this, i] { if (onSelect_) onSelect_(i); };
         addAndMakeVisible(labels_[i]);
 
@@ -32,26 +31,28 @@ MacroPanel::MacroPanel(BimbierasPlugin& plugin, std::function<void(int)> onSelec
 
 void MacroPanel::paint(juce::Graphics& g)
 {
-    g.setColour(juce::Colour(0xff3a3a3e));
-    g.fillRoundedRectangle(getLocalBounds().toFloat(), 6.0f);
+    fillPanel(g, getLocalBounds().toFloat());
 
     // Subtle cell highlight marks the macro whose assignments are shown.
     const int pitch = (getWidth() - 16) / kMaxMacros;
     if (selected_ >= 0 && selected_ < kMaxMacros) {
-        g.setColour(juce::Colour(0xff34343a));
-        g.fillRoundedRectangle(static_cast<float>(8 + selected_ * pitch), 2.f,
-                               static_cast<float>(pitch - 2), static_cast<float>(getHeight() - 4), 5.f);
+        const juce::Rectangle<float> cell(static_cast<float>(8 + selected_ * pitch), 2.f,
+                                          static_cast<float>(pitch - 2), static_cast<float>(getHeight() - 4));
+        g.setColour(palette::accent().withMultipliedAlpha(0.10f));
+        g.fillRoundedRectangle(cell, 5.f);
+        g.setColour(palette::accent().withMultipliedAlpha(0.55f));
+        g.drawRoundedRectangle(cell, 5.f, 1.f);
     }
 }
 
 void MacroPanel::resized()
 {
     const int pitch = (getWidth() - 16) / kMaxMacros;
-    const int knob = juce::jmin(pitch - 12, 64);
+    const int knob = juce::jmin(pitch - 6, 68);
     for (int i = 0; i < kMaxMacros; ++i) {
         const int x = 8 + i * pitch;
-        knobs_[i].setBounds(x + (pitch - knob) / 2, 16, knob, knob);
-        labels_[i].setBounds(x, 16 + knob + 2, pitch - 4, 18);
+        knobs_[i].setBounds(x + (pitch - knob) / 2, 14, knob, knob);
+        labels_[i].setBounds(x, 14 + knob + 2, pitch - 4, 18);
         leds_[i].setBounds(x + pitch - 20, 2, 16, 16);
     }
 }
@@ -61,7 +62,7 @@ void MacroPanel::setSelected(int m)
     selected_ = m;
     for (int i = 0; i < kMaxMacros; ++i)
         labels_[i].setColour(juce::TextButton::textColourOffId,
-                             i == m ? juce::Colour(0xff9fd66b) : juce::Colours::lightgrey);
+                             i == m ? palette::accent() : palette::text());
     repaint();
 }
 

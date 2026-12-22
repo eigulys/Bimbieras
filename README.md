@@ -54,7 +54,7 @@ UI peržiūra **be FL Studio** (dev-only įrankis, `Tests/UiPreview.cpp`):
 build\BimbierasPreview.exe
 ```
 
-Nupiešia editorių offscreen į `User/ui-check-760.png`, `User/ui-check-1140.png`, `User/ui-check-900x500.png` (stub `TFruityPlugHost`; `NewTick` varomas rankiniu būdu). Naudinga layout/temos pataisymams tikrinti be FL instancijos.
+Nupiešia editorių offscreen į `User/ui-check-r9-final-760.png`, `-final-1140.png`, `-final-900x500.png` (stub `TFruityPlugHost`; `NewTick` varomas rankiniu būdu). Naudinga layout/temos pataisymams tikrinti be FL instancijos.
 
 ## Diegimas į FL Studio
 
@@ -117,7 +117,7 @@ Pagrindinės funkcijos vartotojo **patvirtintos veikiančiomis** (2026-12-08). 2
 
 2a–2d + UX pataisymai **įgyvendinti** (2026-12-08/09): A/B scenos, natų triggeris + velocity morph, morph paviršius (Free/Matrix), kreivių redaktorius + grid, RMB meniu, proporcingas lango dydis, Assignment points spinbox, Load A/B armed, smoothing tik X/Y morph, švarus knob/assignment layout. Liko: empiriniai FL testai (aukščiau), slide notes bonus testas (R5-Q3).
 
-**9 ratas (2026-12-15/21, `PLAN.md` E0–E6):** E0 baseline, E1 link diagnostika (išvada — FL channel rack riba, žr. „Žinoma FL riba"), **E2** — engine semantika + serializacija v4 (LED aktyvatoriai, freeze, natų stekas, Matrix instant recall, laisvi kreivės galiniai taškai, autonominis X/Y kamuoliukas variklyje) + Macro/Assignment panelių perėjimas prie fiksuotų eilučių su LED, **E3** — kreivės redaktoriaus galinių taškų Y drag + **globalus kreivių presetų bankas** (`%APPDATA%\Bimbieras\curve_presets.bin`, ≤99, Save/Apply/Del). **Laukia:** E4 likutis (`ValueBox`, auto cursor valdikliai UI, Matrix click/žymeklio slėpimas, LED grafika), E5 (FL metal/orange tema, logo, 760×760 aspect-snap), E6 (FL checklist, deploy, dokumentai).
+**9 ratas (2026-12-14/22, `PLAN.md` E0–E6):** E0 baseline, E1 link diagnostika (išvada — FL channel rack riba, žr. „Žinoma FL riba"), **E2** — engine semantika + serializacija v4 (LED aktyvatoriai, freeze, natų stekas, Matrix instant recall, laisvi kreivės galiniai taškai, autonominis X/Y kamuoliukas variklyje) + Macro/Assignment panelių perėjimas prie fiksuotų eilučių su LED, **E3** — kreivės redaktoriaus galinių taškų Y drag + **globalus kreivių presetų bankas** (`%APPDATA%\Bimbieras\curve_presets.bin`, ≤99, Save/Apply/Del), **E4** — `ValueBox` (drag/type Time/Min/Max ir Speed/Inertia/Spin), `LedButton` lemputės, auto cursor juosta MorphPanel, Matrix click = instant recall + paslėptas žymeklis, note trigger perkeltas žemiau Assignments, **E5** — **FL stiliaus tema** (metaliniai knob'ai su tick'ais, orange akcentas `#f58223`, LED su švytėjimu), **įdėtas SVG logo** viršutinėje juostoje, **760×760** bazė ir **aspect-snap resize** (tuščios zonos vietoj letterbox'o panaikintos). **Laukia:** E6 (FL 2026 checklist, deploy, naudojimo dokumentai).
 
 ## Atribucijos
 

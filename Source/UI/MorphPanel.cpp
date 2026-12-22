@@ -1,4 +1,5 @@
 #include "MorphPanel.h"
+#include "UI/Theme.h"
 
 namespace bimbieras {
 
@@ -9,13 +10,12 @@ MorphPanel::MorphPanel(BimbierasPlugin& plugin)
 
     title_.setText("Morph A - B", juce::dontSendNotification);
     title_.setFont(juce::Font(13.0f, juce::Font::bold));
-    title_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
     addAndMakeVisible(title_);
 
     auto setupLoad = [this](MenuButton& b, const char* text, int scene, int param) {
         b.setButtonText(text);
         b.setTooltip("Arm, then click a snapshot (or play a note) to load it here. Press again to cancel. Right-click to automate.");
-        b.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff5a7a3a));
+        b.setColour(juce::TextButton::buttonOnColourId, palette::accentDim());
         b.onClick = [this, scene] { arm(scene); };
         b.onContextMenu = [this, param] { plugin_.uiShowParamMenu(param); };
         addAndMakeVisible(b);
@@ -25,7 +25,7 @@ MorphPanel::MorphPanel(BimbierasPlugin& plugin)
 
     for (juce::Label* l : { &aSlot_, &bSlot_ }) {
         l->setFont(juce::Font(12.0f));
-        l->setColour(juce::Label::textColourId, juce::Colour(0xff9fd66b));
+        l->setColour(juce::Label::textColourId, palette::accent());
         l->setJustificationType(juce::Justification::centredLeft);
         addAndMakeVisible(*l);
     }
@@ -33,7 +33,6 @@ MorphPanel::MorphPanel(BimbierasPlugin& plugin)
     fader_.setSliderStyle(juce::Slider::LinearHorizontal);
     fader_.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
     fader_.setRange(0.0, 1.0, 0.001);
-    fader_.setColour(juce::Slider::trackColourId, juce::Colour(0xff5a7a3a));
     fader_.setTooltip("Crossfade A <-> B. Right-click to automate.");
     fader_.onValueChange = [this] {
         plugin_.uiSetFader(static_cast<float>(fader_.getValue()));
@@ -57,7 +56,7 @@ MorphPanel::MorphPanel(BimbierasPlugin& plugin)
     spinLabel_.setText("Spin", juce::dontSendNotification);
     for (juce::Label* l : { &autoLabel_, &speedLabel_, &inertiaLabel_, &spinLabel_ }) {
         l->setFont(juce::Font(11.0f));
-        l->setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+        l->setColour(juce::Label::textColourId, palette::textDim());
         addAndMakeVisible(*l);
     }
 
@@ -85,8 +84,7 @@ MorphPanel::MorphPanel(BimbierasPlugin& plugin)
 
 void MorphPanel::paint(juce::Graphics& g)
 {
-    g.setColour(juce::Colour(0xff3a3a3e));
-    g.fillRoundedRectangle(getLocalBounds().toFloat(), 6.0f);
+    fillPanel(g, getLocalBounds().toFloat());
 }
 
 void MorphPanel::resized()
@@ -94,22 +92,25 @@ void MorphPanel::resized()
     const int w = getWidth();
     title_.setBounds(8, 4, w - 16, 18);
     // Load A/B outer edges line up with the fader track ends (8 .. W-8).
-    loadA_.setBounds(8, 24, 74, 22);
-    aSlot_.setBounds(86, 24, 40, 22);
-    loadB_.setBounds(w - 82, 24, 74, 22);
-    bSlot_.setBounds(w - 126, 24, 40, 22);
-    fader_.setBounds(8, 50, w - 16, 20);
+    loadA_.setBounds(8, 26, 74, 22);
+    aSlot_.setBounds(86, 26, 40, 22);
+    loadB_.setBounds(w - 82, 26, 74, 22);
+    bSlot_.setBounds(w - 126, 26, 40, 22);
+    fader_.setBounds(8, 52, w - 16, 20);
 
-    // Auto strip along the bottom.
-    const int sy = 74;
-    autoLed_.setBounds(8, sy, 14, 14);
-    autoLabel_.setBounds(26, sy - 2, 34, 18);
-    speedLabel_.setBounds(66, sy - 2, 40, 18);
-    speedBox_.setBounds(108, sy - 2, 60, 18);
-    inertiaLabel_.setBounds(176, sy - 2, 44, 18);
-    inertiaBox_.setBounds(222, sy - 2, 58, 18);
-    spinLabel_.setBounds(288, sy - 2, 28, 18);
-    spinBox_.setBounds(318, sy - 2, 58, 18);
+    // Auto strip along the bottom: lamp + three label/box pairs spread evenly.
+    const int sy = getHeight() - 22;
+    autoLed_.setBounds(8, sy + 1, 16, 16);
+    autoLabel_.setBounds(28, sy - 1, 36, 18);
+    juce::Label* labs[3] = { &speedLabel_, &inertiaLabel_, &spinLabel_ };
+    ValueBox* boxes[3] = { &speedBox_, &inertiaBox_, &spinBox_ };
+    const int sx = 70;
+    const int pairW = juce::jmax(90, (w - 8 - sx) / 3);
+    for (int i = 0; i < 3; ++i) {
+        const int px = sx + i * pairW;
+        labs[i]->setBounds(px, sy - 1, 54, 18);
+        boxes[i]->setBounds(px + 56, sy - 1, pairW - 60, 20);
+    }
 }
 
 void MorphPanel::arm(int scene)

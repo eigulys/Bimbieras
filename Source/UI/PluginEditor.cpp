@@ -1,5 +1,7 @@
 #include "PluginEditor.h"
 
+#include "BimbierasAssets.h"
+
 #include <windows.h>
 
 #include <cmath>
@@ -20,14 +22,12 @@ PluginEditor::PluginEditor(BimbierasPlugin& plugin)
     cached_ = makeDefaultState();
     setLookAndFeel(&theme_);
 
-    title_.setText("BIMBIERAS", juce::dontSendNotification);
-    title_.setFont(juce::Font(18.0f, juce::Font::bold));
-    title_.setColour(juce::Label::textColourId, juce::Colour(0xff9fd66b));
-    content_.addAndMakeVisible(title_);
+    content_.addAndMakeVisible(logo_);
+    buildLogo();
 
     smoothingLabel_.setText("Smoothing (ms)", juce::dontSendNotification);
     smoothingLabel_.setFont(juce::Font(12.0f));
-    smoothingLabel_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+    smoothingLabel_.setColour(juce::Label::textColourId, palette::text());
     content_.addAndMakeVisible(smoothingLabel_);
 
     smoothingSlider_.setRange(0.0, 3000.0, 1.0);
@@ -75,17 +75,46 @@ PluginEditor::~PluginEditor()
 
 void PluginEditor::paint(juce::Graphics& g)
 {
-    g.fillAll(juce::Colour(0xff2d2d30));
+    g.fillAll(palette::window());
+}
+
+// The SVG brand mark is embedded as binary data (D11) and rasterized once:
+// painting 55 vector paths on every top-bar repaint would be wasteful, and a
+// 4x raster still stays sharp at the largest allowed window (scale ~2.6).
+void PluginEditor::buildLogo()
+{
+    const juce::String xml = juce::String::fromUTF8(BimbierasAssets::bimbieras_svg,
+                                                    BimbierasAssets::bimbieras_svgSize);
+    juce::XmlDocument doc(xml);
+    std::unique_ptr<juce::XmlElement> root = doc.getDocumentElement();
+    if (root == nullptr)
+        return;   // missing/corrupt asset: the top bar simply stays empty
+    std::unique_ptr<juce::Drawable> drawable = juce::Drawable::createFromSVG(*root);
+    if (drawable == nullptr)
+        return;
+
+    const juce::Rectangle<float> b = drawable->getBounds().toFloat();
+    if (b.getWidth() < 2.f || b.getHeight() < 2.f)
+        return;
+
+    const float scale = 640.f / b.getWidth();
+    const int w = static_cast<int>(b.getWidth() * scale);
+    const int h = static_cast<int>(b.getHeight() * scale);
+    juce::Image img(juce::Image::ARGB, w, h, true);
+    juce::Graphics g(img);
+    drawable->setTransform(juce::AffineTransform::translation(-b.getX(), -b.getY()).scaled(scale));
+    drawable->draw(g, 1.0f);
+    logo_.setImage(std::move(img));
 }
 
 void PluginEditor::layoutBase()
 {
-    const int W = kWidth, H = kHeight;
+    const int W = kWidth, H = kHeight;   // 760 x 760 (D10)
 
-    title_.setBounds(10, 6, 120, 28);
-    outPanel_.setBounds(140, 8, 250, 24);
-    smoothingLabel_.setBounds(W - 352, 10, 92, 20);
-    smoothingSlider_.setBounds(W - 258, 6, 248, 26);
+    logo_.setBounds(10, 4, 170, 36);
+    outPanel_.setBounds(190, 8, 250, 24);
+    smoothingLabel_.setBounds(448, 10, 96, 20);
+    smoothingSlider_.setBounds(546, 6, 206, 26);
 
     macroPanel_.setBounds(8, 40, W - 16, 104);
 
@@ -93,34 +122,54 @@ void PluginEditor::layoutBase()
     const int colBottom = H - 8;
     const int assignW = 210;
     const int notesH = 132;
-    // Left column: assignments on top, note trigger compact below (Next 2).
-    assignPanel_.setBounds(8, y, assignW, colBottom - y - notesH - 6);
+    // Left column: 12 assignment rows on top, note trigger compact below.
+    assignPanel_.setBounds(8, y, assignW, 466);
     notesPanel_.setBounds(8, colBottom - notesH, assignW, notesH);
     // Right column: morph (A/B + auto strip) on top, snapshots fill the rest.
-    const int mx = 8 + assignW + 8;
-    const int mw = W - 8 - mx;
-    const int morphH = 96;
-    morphPanel_.setBounds(mx, y, mw, morphH);
-    snapPanel_.setBounds(mx, y + morphH + 6, mw, colBottom - (y + morphH + 6));
+    morphPanel_.setBounds(226, y, 526, 96);
+    snapPanel_.setBounds(226, 250, 526, colBottom - 250);
 
     curveEditor_.setBounds(0, 0, W, H);
 }
 
 void PluginEditor::resized()
 {
-    const int W = getWidth(), H = getHeight();
+    const double aspect = static_cast<double>(kWidth) / static_cast<double>(kHeight);
+    int W = getWidth(), H = getHeight();
 
-    // Uniform scale only: never stretch one axis independently.
-    const float s = juce::jmin(static_cast<float>(W) / static_cast<float>(kWidth),
-                               static_cast<float>(H) / static_cast<float>(kHeight));
-    const float ox = (static_cast<float>(W) - kWidth * s) * 0.5f;
-    const float oy = (static_cast<float>(H) - kHeight * s) * 0.5f;
+    // Aspect snap (D10) instead of letterboxing: correct the window to the
+    // content ratio, keeping the width; if that overshoots the limits the
+    // height wins and the width follows. snappedFrom_ is the loop guard - the
+    // same off-aspect size is only corrected once, so a host that pushes the
+    // size back cannot start a resize fight.
+    const double idealH = static_cast<double>(W) / aspect;
+    if (std::abs(idealH - static_cast<double>(H)) > 1.0) {
+        const juce::Point<int> incoming(W, H);
+        if (incoming != snappedFrom_) {
+            snappedFrom_ = incoming;
+            const int h = juce::jlimit(kMinHeight, kMaxHeight, static_cast<int>(std::lround(idealH)));
+            const int w = juce::jlimit(kMinWidth, kMaxWidth, static_cast<int>(std::lround(h * aspect)));
+            if (w != W || h != H) {
+                setSize(w, h);
+                return;
+            }
+        }
+    }
+
+    // Uniform scale only, never stretch one axis. With the ratio matched the
+    // centring offsets are sub-pixel, so there are no dead margins; if a host
+    // refuses the snap the content still fits (fit-scale, not clipping).
+    const int cw = getWidth(), ch = getHeight();
+    const float s = juce::jmin(static_cast<float>(cw) / static_cast<float>(kWidth),
+                               static_cast<float>(ch) / static_cast<float>(kHeight));
+    const float ox = (static_cast<float>(cw) - kWidth * s) * 0.5f;
+    const float oy = (static_cast<float>(ch) - kHeight * s) * 0.5f;
     content_.setTransform(juce::AffineTransform::scale(s).translated(ox, oy));
     content_.setBounds(0, 0, kWidth, kHeight);
 
-    resizeCorner_.setBounds(W - 16, H - 16, 16, 16);
+    resizeCorner_.setBounds(cw - 16, ch - 16, 16, 16);
 
-    const juce::Point<int> size(W, H);
+    const juce::Point<int> size(cw, ch);
     if (isOnDesktop() && size != lastNotifiedSize_) {
         lastNotifiedSize_ = size;
         plugin_.uiEditorResized();

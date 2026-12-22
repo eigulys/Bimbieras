@@ -1,4 +1,5 @@
 #include "CurveEditor.h"
+#include "UI/Theme.h"
 
 #include <cmath>
 
@@ -8,7 +9,7 @@ CurveEditor::CurveEditor(BimbierasPlugin& plugin, std::function<void()> onClose)
     : plugin_(plugin), onClose_(std::move(onClose))
 {
     title_.setFont(juce::Font(13.0f, juce::Font::bold));
-    title_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+    title_.setColour(juce::Label::textColourId, palette::text());
     addAndMakeVisible(title_);
 
     back_.setButtonText("< Back");
@@ -148,12 +149,12 @@ void CurveEditor::resized()
 
 void CurveEditor::paint(juce::Graphics& g)
 {
-    g.fillAll(juce::Colour(0xff3a3a3e));
-    g.setColour(juce::Colour(0xff26262a));
-    g.fillRect(plot_);
+    g.fillAll(palette::window());
+    fillPanel(g, getLocalBounds().toFloat());
+    fillWell(g, plot_.toFloat(), 2.f);
 
     const int div = settings_.gridDivisions;
-    g.setColour(juce::Colour(0xff3a3a40));
+    g.setColour(palette::panelBorder().withMultipliedAlpha(0.18f));
     for (int i = 1; i < div; ++i) {
         const float fx = static_cast<float>(i) / static_cast<float>(div);
         const int x = plot_.getX() + static_cast<int>(fx * plot_.getWidth());
@@ -161,7 +162,7 @@ void CurveEditor::paint(juce::Graphics& g)
         g.drawVerticalLine(x, static_cast<float>(plot_.getY()), static_cast<float>(plot_.getBottom()));
         g.drawHorizontalLine(y, static_cast<float>(plot_.getX()), static_cast<float>(plot_.getRight()));
     }
-    g.setColour(juce::Colour(0xff55555a));
+    g.setColour(palette::panelEdge());
     g.drawRect(plot_);
 
     if (count_ >= 2) {
@@ -169,20 +170,20 @@ void CurveEditor::paint(juce::Graphics& g)
         path.startNewSubPath(toScreen(pts_[0]));
         for (int i = 1; i < count_; ++i)
             path.lineTo(toScreen(pts_[i]));
-        g.setColour(juce::Colour(0xff9fd66b));
+        g.setColour(palette::accent());
         g.strokePath(path, juce::PathStrokeType(2.0f));
     }
 
     for (int i = 0; i < count_; ++i) {
         const auto p = toScreen(pts_[i]);
-        g.setColour(i == dragIndex_ ? juce::Colours::white : juce::Colour(0xffd0d0d0));
+        g.setColour(i == dragIndex_ ? juce::Colours::white : palette::metalHi());
         if (isEndpoint(i))
             g.fillRect(p.x - 3.f, p.y - 3.f, 6.f, 6.f);   // square = X pinned, Y free
         else
             g.fillEllipse(p.x - 4.f, p.y - 4.f, 8.f, 8.f);
     }
 
-    g.setColour(juce::Colours::grey);
+    g.setColour(palette::textDim());
     g.setFont(juce::Font(10.0f));
     g.drawText("click: add   drag: move   dbl-click: delete   squares: vertical only",
                346, presetRowY(), juce::jmax(0, getWidth() - 354), 20, juce::Justification::right);

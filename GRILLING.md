@@ -642,5 +642,26 @@ Padaryta: D7 galiniai taškai redaktoriuje (drag tik Y, double-click netrina); `
 
 Nauji failai: `Source/UI/ValueBox.h/.cpp` (drag/type skaitinis laukas, `SettableTooltipClient`, pritemdymas per `enablementChanged`), `Source/UI/LedButton.h` (lemputė). Pakeista: MacroPanel/AssignmentPanel LED → `LedButton`, AssignmentPanel „..." pašalintas (miniatiūros click → kreivės redaktorius), NotesPanel be sliderių (ValueBox), MorphPanel auto strip'as, SnapshotPanel Matrix elgsena, `layoutBase` perkelimas, `CMakeLists.txt` (+ValueBox.cpp). **FL pusės patikra (ValueBox drag jautrumas, miniatiūros click, Matrix click-recall, auto strip realiu laiku) — E6 checklist.**
 
+## R12 — E5 vykdymo sprendimai (2026-12-22)
+
+E5 (tema + logo + 760×760 + aspect-snap) turėjo tris vietas, kur plano tekstas buvo arba neįgyvendinamas, arba dviprasmiškas. Sprendimai priimti vykdymo metu ir užfiksuoti čia (faktai surinkti eksperimentiškai, ne spėjant):
+
+❓ **R12-Q1** — `PLAN.md` žingsnis 2 sako „CMake `juce_add_binary_data` (arba esamas binary data target)". Neveikia šitame projekte?
+**Faktas:** `juceaide binarydata` meta „Unhandled exception", jei kurios nors dalyvaujančio kelio dalies yra ne ASCII raidžių („Žirnis"); su identišku failu ASCII kelyje (`C:\Windows\Temp\...`) generavimas pavyksta (exit 0). Tai JUCE įrankio klaidų klasė, ne mūsų konfigūracijos problema.
+**Sprendimas:** binary data generuojamas **CMake script'e** (`file(READ ... HEX)` → `unsigned char` masyvas `build/generated/BimbierasAssets.{h,cpp}`, pridedamas prie `BIMBIERAS_SOURCES`, todėl jo gauna ir DLL, ir Preview). `copy_if_different` — configure be pokyčių nebeverčia persirašyti; `CMAKE_CONFIGURE_DEPENDS` — pakeitus SVG, configure persiklauna. **JUCE `Path`/`Drawable` SVG parseris palaiko 'a' (arc) komandas**, todėl 55 path'ų logo nubraižomas teisingai.
+
+❓ **R12-Q2** — Logo: piešti `Drawable` tiesiogiai ar rasterizuoti?
+**Sprendimas:** rasterizuojama **vieną kartą** konstruktoriuje (640 px) ir piešiama kaip `juce::Image` su `RectanglePlacement::centred`. 55 path'ų ~20 tūkst. segmentų — vektorius kiekvieną karto, kai persidažo viršutinė juosta, būtų tuščia CPU kaina (vartotojo reikalavimas: minimalus CPU). 640 px rezoliucijos užtenka ir didžiausiame lange (2000/760 ≈ 2,6× mastelis).
+
+❓ **R12-Q3** — Aspect-snap loop guard: plane rašyta „epsilon 1 px + `lastNotifiedSize_`". To nepakanka?
+**Sprendimas:** `lastNotifiedSize_` sargo tik `FHD_EditorResized` siuntimą, ne patį `setSize` ciklą. Jei FL atmeta mūsų dydį ir atsiunčia tą patį off-aspect dydį, `resized()` su epsilon guard'u vėl ir vėl `setSize`'intų → resize kova su host'u. Dabar: `snappedFrom_` (vienas correction'as vienam unikaliam host dydžiui) + **fit-scale fallback'as** (`min(W/kW, H/kH)` su centravimu), kad net ir atmestu atveju niekur nebūtų iškirpta. Santykiui sutampant offset'ai sub-pikseliniai → D10 reikalavimas „jokių tuščių zonų" galioja normaliu keliu.
+
+**Kitos E5 detalės (be vartotojo įsikišimo, pagal D1 mockup):**
+- Vykdymo metu rastas **8 rato bug'as**: `Theme::drawRotarySlider` rodyklę skaičiavo `toAngle − π/2`, nors JUCE rotary kampai matuojami ekrano koordinačių sistemoje (0 = 3 val., π/2 = 6 val.) — rodyklė rodė statmenai reikšmės lankui (matyti `ui-check-r9-panels-760.png` prieš E5: M1=0,30 rodyklė žiūrėjo į 7:30, lankas prasideda 10:30). Pataisyta į `cos/sin(toAngle)`.
+- `PLAN.md` „smoothingLabel_ (W−352)" 760 pločio bazėje krito ant `outPanel_` (190…440) → perkelta į `(448,10)` / slider `(546,6,206,26)`.
+- Pasirinkto macro celės highlight'as padarytas **orange** (mockup rodo neutralią pilką); tai laisvas E5 akcento nuoseklumo sprendimas — jei E6 FL peržiūroje nepatiks, keičiama `MacroPanel::paint` (2 eilutės).
+- Visos senos žalios spalvos (`9fd66b`, `5a7a3a`, `d6f0b0`) ir seni panelių literalai (`3a3a3e`, `26262a`, `55555a`, `lightgrey`) išnaikinti visame `Source/UI`; liko tik `palette::ledOff()` = `0xff55555a`, kurį reikalauja planas.
+
+
 
 

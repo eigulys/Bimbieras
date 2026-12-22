@@ -1,5 +1,6 @@
 #include "AssignmentPanel.h"
 #include "Engine/Curve.h"
+#include "UI/Theme.h"
 
 namespace bimbieras {
 
@@ -10,7 +11,7 @@ AssignmentPanel::AssignmentPanel(BimbierasPlugin& plugin)
 
     title_.setText("Assignments", juce::dontSendNotification);
     title_.setFont(juce::Font(13.0f, juce::Font::bold));
-    title_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+    title_.setColour(juce::Label::textColourId, palette::text());
     addAndMakeVisible(title_);
 
     for (int k = 0; k < kMaxAssignments; ++k) {
@@ -29,27 +30,24 @@ AssignmentPanel::AssignmentPanel(BimbierasPlugin& plugin)
 
 int AssignmentPanel::rowPitch() const
 {
-    return (getHeight() - 28 - 4) / kMaxAssignments;
+    // Rows fill the panel body: title band on top, 8 px bottom margin (E5 layout).
+    return (getHeight() - 28 - 8) / kMaxAssignments;
 }
 
 juce::Rectangle<int> AssignmentPanel::sparkRect(int k) const
 {
     const int pitch = rowPitch();
     // Fills the space between the point selector and the row LED.
-    return { 56, 28 + k * pitch + (pitch - 16) / 2, getWidth() - 56 - 30, 16 };
+    return { 56, 28 + k * pitch + (pitch - 20) / 2, getWidth() - 56 - 30, 20 };
 }
 
 void AssignmentPanel::paint(juce::Graphics& g)
 {
-    g.setColour(juce::Colour(0xff3a3a3e));
-    g.fillRoundedRectangle(getLocalBounds().toFloat(), 6.0f);
+    fillPanel(g, getLocalBounds().toFloat());
 
     for (int k = 0; k < kMaxAssignments; ++k) {
         const auto r = sparkRect(k).toFloat();
-        g.setColour(juce::Colour(0xff26262a));
-        g.fillRect(r);
-        g.setColour(juce::Colour(0xff4a4a50));
-        g.drawRect(r);
+        fillWell(g, r, 2.f);
 
         // Transfer shape = the curve itself (no min/max any more, D6).
         const Assignment& a = cached_.assigns[macro_][k];
@@ -67,7 +65,7 @@ void AssignmentPanel::paint(juce::Graphics& g)
             else
                 p.lineTo(px, py);
         }
-        g.setColour(a.active ? juce::Colour(0xff9fd66b) : juce::Colour(0xff55555a));
+        g.setColour(a.active ? palette::accent() : palette::textDim().withMultipliedAlpha(0.55f));
         g.strokePath(p, juce::PathStrokeType(1.5f));
     }
 }
@@ -80,7 +78,7 @@ void AssignmentPanel::resized()
         Row& r = rows_[k];
         const int y = 28 + k * pitch + (pitch - 20) / 2;
         r.out.setBounds(8, y, 44, 20);
-        r.led.setBounds(getWidth() - 22, y + 1, 18, 18);
+        r.led.setBounds(getWidth() - 22, y, 18, 18);
     }
 }
 

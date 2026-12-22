@@ -1,4 +1,5 @@
 #include "NotesPanel.h"
+#include "UI/Theme.h"
 
 namespace bimbieras {
 
@@ -16,12 +17,12 @@ NotesPanel::NotesPanel(BimbierasPlugin& plugin)
 {
     title_.setText("Note trigger", juce::dontSendNotification);
     title_.setFont(juce::Font(13.0f, juce::Font::bold));
-    title_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+    title_.setColour(juce::Label::textColourId, palette::text());
     addAndMakeVisible(title_);
 
     baseLabel_.setText("Base", juce::dontSendNotification);
     baseLabel_.setFont(juce::Font(11.0f));
-    baseLabel_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+    baseLabel_.setColour(juce::Label::textColourId, palette::textDim());
     addAndMakeVisible(baseLabel_);
 
     for (int n = 0; n <= 127; ++n)
@@ -54,21 +55,20 @@ NotesPanel::NotesPanel(BimbierasPlugin& plugin)
     maxLabel_.setText("Max", juce::dontSendNotification);
     for (juce::Label* l : { &timeLabel_, &minLabel_, &maxLabel_ }) {
         l->setFont(juce::Font(11.0f));
-        l->setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+        l->setColour(juce::Label::textColourId, palette::textDim());
         addAndMakeVisible(*l);
     }
 
     lastLabel_.setText("Last: -", juce::dontSendNotification);
     lastLabel_.setFont(juce::Font(11.0f));
-    lastLabel_.setColour(juce::Label::textColourId, juce::Colour(0xff9fd66b));
+    lastLabel_.setColour(juce::Label::textColourId, palette::accent());
     lastLabel_.setTooltip("Last note received by TriggerVoice (verify C5 = MIDI 60 in FL)");
     addAndMakeVisible(lastLabel_);
 }
 
 void NotesPanel::paint(juce::Graphics& g)
 {
-    g.setColour(juce::Colour(0xff3a3a3e));
-    g.fillRoundedRectangle(getLocalBounds().toFloat(), 6.0f);
+    fillPanel(g, getLocalBounds().toFloat());
 }
 
 void NotesPanel::resized()

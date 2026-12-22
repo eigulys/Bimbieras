@@ -24,7 +24,7 @@ public:
     bool isOn() const { return getToggleState(); }
 
     void paintButton(juce::Graphics& g, bool isMouseOver, bool isMouseDown) override {
-        const auto area = getLocalBounds().toFloat().reduced(1.5f);
+        const auto area = getLocalBounds().toFloat();
         const float d = juce::jmin(area.getWidth(), area.getHeight());
         if (d <= 1.0f)
             return;
@@ -33,18 +33,30 @@ public:
 
         const juce::Colour on  = findColour(OnColourId);
         const juce::Colour off = findColour(OffColourId);
+        // The lamp core is smaller than the widget so the glow has room to fade.
+        const float core = d * 0.55f;
 
         if (isOn()) {
-            // Simple lamp: bright fill + rim. E5 adds the outer glow.
-            g.setColour(on.withMultipliedAlpha(isMouseDown ? 0.7f : 1.0f));
-            g.fillEllipse(lamp.reduced(d * 0.16f));
-            g.setColour(isMouseOver ? on.brighter(0.25f) : on);
-            g.drawEllipse(lamp, 1.2f);
+            const juce::Colour lit = on.withMultipliedLightness(isMouseDown ? 0.75f : 1.0f);
+            // Outer glow (E5): radial fade from the core out to the widget edge.
+            g.setGradientFill(juce::ColourGradient(lit.withMultipliedAlpha(isMouseOver ? 0.75f : 0.55f),
+                                                   centre.x, centre.y,
+                                                   lit.withAlpha(0.0f),
+                                                   centre.x + d * 0.5f, centre.y, true));
+            g.fillEllipse(lamp);
+            // Hot core + rim.
+            g.setGradientFill(juce::ColourGradient(lit.brighter(0.6f),
+                                                   centre.x - core * 0.2f, centre.y - core * 0.2f,
+                                                   lit,
+                                                   centre.x + core * 0.5f, centre.y + core * 0.5f, true));
+            g.fillEllipse(centre.x - core * 0.5f, centre.y - core * 0.5f, core, core);
+            g.setColour(lit.brighter(0.3f));
+            g.drawEllipse(centre.x - core * 0.5f, centre.y - core * 0.5f, core, core, 1.0f);
         } else {
+            g.setColour(off.withMultipliedAlpha(0.35f));
+            g.fillEllipse(centre.x - core * 0.5f, centre.y - core * 0.5f, core, core);
             g.setColour(off);
-            g.fillEllipse(lamp.reduced(d * 0.16f));
-            g.setColour(off.brighter(0.35f));
-            g.drawEllipse(lamp, 1.0f);
+            g.drawEllipse(centre.x - core * 0.5f, centre.y - core * 0.5f, core, core, 1.2f);
         }
     }
 };

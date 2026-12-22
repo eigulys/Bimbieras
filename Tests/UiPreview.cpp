@@ -147,9 +147,11 @@ int main()
         // exe lives in <root>/build -> project root is its grandparent.
         const juce::File root = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
                                     .getParentDirectory().getParentDirectory();
-        shot(editor, 760, 600, root.getChildFile("User/ui-check-760.png"));
-        shot(editor, 1140, 900, root.getChildFile("User/ui-check-1140.png"));
-        shot(editor, 900, 500, root.getChildFile("User/ui-check-900x500.png"));
+        // E5: base 760x760, uniform scale-up, and an off-aspect host size that
+        // must snap to the content ratio instead of letterboxing (D10).
+        shot(editor, 760, 760, root.getChildFile("User/ui-check-r9-final-760.png"));
+        shot(editor, 1140, 1140, root.getChildFile("User/ui-check-r9-final-1140.png"));
+        shot(editor, 900, 500, root.getChildFile("User/ui-check-r9-final-900x500.png"));
 
         // E4 panels: turn on the autonomous cursor so the MorphPanel auto strip
         // (lamp + Speed/Inertia/Spin ValueBoxes) is populated in the shot.
@@ -163,7 +165,7 @@ int main()
                 applySettings(plugin, s.settings);
             }
         }
-        shot(editor, 760, 600, root.getChildFile("User/ui-check-r9-panels-760.png"));
+        shot(editor, 760, 760, root.getChildFile("User/ui-check-r9-e5-panels-760.png"));
 
         // Matrix view: the morph cursor must be hidden (D5).
         {
@@ -173,7 +175,7 @@ int main()
                 applySettings(plugin, s.settings);
             }
         }
-        shot(editor, 760, 600, root.getChildFile("User/ui-check-r9-panels-matrix-760.png"));
+        shot(editor, 760, 760, root.getChildFile("User/ui-check-r9-e5-panels-matrix-760.png"));
 
         // Back to Free for the curve-overlay shots.
         {
@@ -185,9 +187,9 @@ int main()
         }
         driveCurve(plugin);
         editor.showCurveEditorForPreview(0, 0);
-        shot(editor, 760, 600, root.getChildFile("User/ui-check-r9-curve-760.png"));
+        shot(editor, 760, 760, root.getChildFile("User/ui-check-r9-e5-curve-760.png"));
         editor.showCurveEditorForPreview(0, 0, true);
-        shot(editor, 760, 600, root.getChildFile("User/ui-check-r9-curve-save-760.png"));
+        shot(editor, 760, 760, root.getChildFile("User/ui-check-r9-e5-curve-save-760.png"));
     }
     juce::shutdownJuce_GUI();
     return 0;
