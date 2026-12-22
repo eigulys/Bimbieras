@@ -112,6 +112,14 @@ static void driveCurve(BimbierasPlugin& plugin)
     plugin.NewTick();
 }
 
+// Push a settings change and let the engine apply it so the mirror feeds panels.
+static void applySettings(BimbierasPlugin& plugin, const Settings& st)
+{
+    plugin.uiSetSettings(st);
+    for (int i = 0; i < 4; ++i)
+        plugin.NewTick();
+}
+
 static void shot(PluginEditor& editor, int w, int h, const juce::File& file)
 {
     editor.setSize(w, h);
@@ -142,6 +150,39 @@ int main()
         shot(editor, 760, 600, root.getChildFile("User/ui-check-760.png"));
         shot(editor, 1140, 900, root.getChildFile("User/ui-check-1140.png"));
         shot(editor, 900, 500, root.getChildFile("User/ui-check-900x500.png"));
+
+        // E4 panels: turn on the autonomous cursor so the MorphPanel auto strip
+        // (lamp + Speed/Inertia/Spin ValueBoxes) is populated in the shot.
+        {
+            State s; float outs[kMaxOuts];
+            if (plugin.uiReadState(s, outs)) {
+                s.settings.autoMorphOn = true;
+                s.settings.autoSpeed = 0.4f;
+                s.settings.autoInertia = 0.6f;
+                s.settings.autoSpin = 25.f;
+                applySettings(plugin, s.settings);
+            }
+        }
+        shot(editor, 760, 600, root.getChildFile("User/ui-check-r9-panels-760.png"));
+
+        // Matrix view: the morph cursor must be hidden (D5).
+        {
+            State s; float outs[kMaxOuts];
+            if (plugin.uiReadState(s, outs)) {
+                s.settings.morphView = 1;
+                applySettings(plugin, s.settings);
+            }
+        }
+        shot(editor, 760, 600, root.getChildFile("User/ui-check-r9-panels-matrix-760.png"));
+
+        // Back to Free for the curve-overlay shots.
+        {
+            State s; float outs[kMaxOuts];
+            if (plugin.uiReadState(s, outs)) {
+                s.settings.morphView = 0;
+                applySettings(plugin, s.settings);
+            }
+        }
         driveCurve(plugin);
         editor.showCurveEditorForPreview(0, 0);
         shot(editor, 760, 600, root.getChildFile("User/ui-check-r9-curve-760.png"));

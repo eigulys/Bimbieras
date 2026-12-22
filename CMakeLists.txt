@@ -42,6 +42,7 @@ set(BIMBIERAS_SOURCES
     Source/UI/OutPanel.cpp
     Source/UI/CurveEditor.cpp
     Source/UI/CurvePresets.cpp
+    Source/UI/ValueBox.cpp
     Source/UI/NotesPanel.cpp)
 
 add_library(Bimbieras SHARED ${FL_SDK_SOURCES} ${BIMBIERAS_SOURCES})

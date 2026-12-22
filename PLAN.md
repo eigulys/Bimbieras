@@ -141,6 +141,22 @@ Failai: naujas `Source/UI/ValueBox.h/.cpp`; `MacroPanel.*`, `AssignmentPanel.*`,
 6. **SnapshotPanel**: Matrix režime žymeklis paslėptas ir nedirba drag; langelio click → `RecallSnapshot` (engine padaro instant Matrix'e, D5); Free režimas kaip dabar; „Save to…/Update/+/Delete" lieka abiejuose.
 7. Priėmimas: build + testai žali; preview PNG `User/ui-check-r9-panels-760.png` — 10 knob, 12 eilučių, LED, note trigger kairėje (layout galutinai E5).
 
+### E4 rezultatas (2026-12-22) — ✅ ĮGYVENDINTA
+
+`build.bat` žalias; `BimbierasTests.exe` **1814 patikros / 0 klaidų** (E4 – UI-only, testų skaičius nesikeitė); `BimbierasPreview.exe` → `User/ui-check-r9-panels-760.png` (Free: 10 knob'ų su LED lemputėmis, 12 eilučių, auto strip'as, note trigger kairėje) ir `User/ui-check-r9-panels-matrix-760.png` (Matrix: tinklelis, morph žymeklis **paslėptas**).
+
+1. **`Source/UI/ValueBox.h/.cpp` (nauja)** – `juce::Component` + `SettableTooltipClient`: tamsus inset langelis su skaičiumi; `mouseDrag` keičia reikšmę (aukštyn = daugiau, `sensitivity` vienetų/px, Shift ×0.1 smulkiam žingsniui), `mouseDoubleClick` → inline `juce::TextEditor` (Enter/focus-loss commit, Esc cancel – atskiro lango nėra, z-order saugu kaip R10-Q3); `setRange/setSensitivity/setPrecision/setTextSuffix`; pritemdymas per `enablementChanged` (**ne** `setEnabled` override – `Component::setEnabled` nėra virtual); `isBusy()` sustabdo engine mirror persirašymą tempo/redagavimo metu.
+2. **`Source/UI/LedButton.h` (nauja, header-only)** – `juce::Button` posūkis, piešiantis lemputę (ON = užpildytas skritulys, OFF = tamsus lizdas) vietoj „I" teksto; spalvos per LookAndFeel (`OnColourId`/`OffColourId`, `Theme` nustatė žalią/pilką – **E5 perdažys orange + glow**).
+3. **MacroPanel / AssignmentPanel** – LED `TextButton` → `LedButton`; MacroPanel neaktyvus macro: lemputė išsijungia, knob'as pilkas bet **drag'inamas** (reikšmė saugoma, engine `recompute` praleidžia neaktyvų → signalo Out'ams nėra, D2/D3).
+4. **AssignmentPanel** – „..." mygtukas **pašalintas**; miniatiūra (`sparkRect`) dabar **click → `onEditCurve_(k)`** per `mouseDown` (D/Next 3); miniatiūra ištempta per visą plotį tarp combo ir LED.
+5. **NotesPanel** – slideriai **pašalinti**; Time/Min/Max per `ValueBox` (sens 1 ms/px; Max ≥ Min – engine clamp'as); kompaktiškas layout; `sendSettings` per box callback.
+6. **MorphPanel** – apačioje „Auto" `LedButton` (toggle → `autoMorphOn`) + 3 `ValueBox` (Speed 0.05–2, Inertia 0–1, Spin −180–180) → `uiSetSettings` auto laukai; `resized` perskirstytas į A/B eilutę + faderį + auto strip'ą.
+7. **SnapshotPanel** – Matrix režime: `paint` **nebebraižo morph žymeklio**, `mouseDown` tik renka langelį (click → `RecallSnapshot`, engine instant, D5), `mouseDrag` nedaro nieko; Free režimas nepakitęs.
+8. **layoutBase (PluginEditor.cpp)** – note trigger perkeltas į kairį stulpelį po Assignments (210×132), MorphPanel 96 px (auto strip'ui), SnapPanel užpildo dešinę. **Nuokrypis nuo plano:** E4 minimaliai paliečia layoutBase (vartotojo sprendimas „perkelti dabar"); E5 vis tiek perrašys 760×760 + aspect-snap.
+9. **CMakeLists.txt** – `ValueBox.cpp` pridėtas prie `BIMBIERAS_SOURCES` (DLL + Preview). `LedButton.h` header-only (kaip `MenuSlider.h`) – CMake sąrašo nekeičia.
+
+**E4 vykdymo sprendimai** (vartotojas, `GRILLING.md` R11): LED grafika = paprasta lemputė E4 (E5 tik spalva/švytėjimas); layoutBase perkelimas = E4 (E5 perrašys masteliui).
+
 ## E5 — Tema, logo, layout 760×760, aspect-snap resize
 
 **Agentas: `general-purpose`, effort: medium.**

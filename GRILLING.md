@@ -626,5 +626,21 @@ Padaryta: `kInitialOuts=12` + `Assignment.active` be min/max + `Settings.auto*` 
 
 Padaryta: D7 galiniai taškai redaktoriuje (drag tik Y, double-click netrina); `Source/UI/CurvePresets.h/.cpp` — globalus bankas `%APPDATA%\Bimbieras\curve_presets.bin` su „BRPS" magic + dydžio antrašte (apsauga nuo svetimo failo, `File::replaceWithData`); `CurveEditor` antra eilutė: ComboBox + Save/Apply/Del + inline vardo laukas; `CMakeLists.txt` — CurvePresets pridėtas prie plugin/preview ir testų target'ų. **FL pusės patikra (Save/Apply per macro'us, cap 99, z-order) — E6 checklist.**
 
+## R11 — E4 vykdymo ribos (2026-12-22)
+
+`PLAN.md` atskyrimas „E4 = panelių vidus, E5 = tema/layout" paliko dvi ribas neaiškias, kur E4 priėmimo kriterijus („LED", „note trigger kairėje") reikalauja to, ką E5 formaliai priskiria sau. Sprendimai (vartotojas):
+
+❓ **R11-Q1** — LED grafika: `PLAN.md` LED vizualą (lampa + orange glow) deda į E5 `Theme`, bet E4 priėmimas mini „LED". Dabar LED = `TextButton` su tekstu „I". Ar E4 jau daro lemputę?
+**Atsakymas:** **E4 daro paprastą lemputę** (`LedButton` header-only, `juce::Button` posūkis: ON = užpildytas skritulys, OFF = tamsus lizdas; spalvos per LookAndFeel ColourId). E5 `Theme` tik **perdažo** `OnColourId` → orange + prideda glow; jokių panelių wiring'ų nebelies.
+
+❓ **R11-Q2** — layout: E4 nori „note trigger kairėje" + MorphPanel auto strip'ui reikia vietos, tai liečia `PluginEditor::layoutBase()`, kurį planas priskiria E5. Ar E4 keičia layoutBase?
+**Atsakymas:** **E4 minimaliai perkelia** (note trigger į kairį stulpelį po Assignments 210×132, MorphPanel 96 px auto strip'ui, SnapPanel užpildo dešinę), kad peržiūra atitiktų mockup. E5 vis tiek **perrašo layoutBase** 760×760 + aspect-snap masteliui — šis E4 išdėstymas bus numestas, tai sąmoningas dvigubas darbas dėl koherentaus E4 patikrinimo.
+
+## E4 rezultatas (2026-12-22) — panelių perdirbimas ĮGYVENDINTA
+
+`build.bat` žalias; `BimbierasTests.exe` **1814 patikros / 0 klaidų** (E4 UI-only — testų skaičius nesikeitė, engine semantika liesta nebuvo); `BimbierasPreview.exe` → `User/ui-check-r9-panels-760.png` (Free: 10 LED knob'ų, 12 eilučių, auto strip'as, note trigger kairėje) ir `User/ui-check-r9-panels-matrix-760.png` (Matrix: morph žymeklis paslėptas, D5). Detalės `PLAN.md` „E4 rezultatas".
+
+Nauji failai: `Source/UI/ValueBox.h/.cpp` (drag/type skaitinis laukas, `SettableTooltipClient`, pritemdymas per `enablementChanged`), `Source/UI/LedButton.h` (lemputė). Pakeista: MacroPanel/AssignmentPanel LED → `LedButton`, AssignmentPanel „..." pašalintas (miniatiūros click → kreivės redaktorius), NotesPanel be sliderių (ValueBox), MorphPanel auto strip'as, SnapshotPanel Matrix elgsena, `layoutBase` perkelimas, `CMakeLists.txt` (+ValueBox.cpp). **FL pusės patikra (ValueBox drag jautrumas, miniatiūros click, Matrix click-recall, auto strip realiu laiku) — E6 checklist.**
+
 
 

@@ -35,41 +35,34 @@ NotesPanel::NotesPanel(BimbierasPlugin& plugin)
     velMode_.onClick = [this] { sendSettings(); };
     addAndMakeVisible(velMode_);
 
-    timeLabel_.setText("Time", juce::dontSendNotification);
-    timeLabel_.setFont(juce::Font(11.0f));
-    timeLabel_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
-    addAndMakeVisible(timeLabel_);
-
-    auto setupTime = [this](juce::Slider& s, double max, const char* tip) {
-        s.setSliderStyle(juce::Slider::LinearHorizontal);
-        s.setTextBoxStyle(juce::Slider::TextBoxRight, false, 38, 18);
-        s.setRange(1.0, max, 1.0);
-        s.setTooltip(tip);
-        s.setColour(juce::Slider::trackColourId, juce::Colour(0xff5a7a3a));
-        s.onValueChange = [this] { sendSettings(); };
-        addAndMakeVisible(s);
+    // Time / Min / Max as drag-type ValueBoxes (E4). Engine clamps: Time/Min
+    // 1..2000 ms, Max 1..5000 ms (and Max >= Min).
+    auto setupBox = [this](ValueBox& box, double maxMs, const char* tip) {
+        box.setRange(1.0, maxMs, 1.0);
+        box.setSensitivity(1.0);   // 1 ms per pixel; Shift = 0.1 ms fine step
+        box.setPrecision(0);
+        box.setTooltip(tip);
+        box.onValueChange = [this] { sendSettings(); };
+        addAndMakeVisible(box);
     };
-    setupTime(morphTime_, 2000.0, "Fixed morph time in ms (velocity mode OFF)");
-    setupTime(minTime_, 2000.0, "Shortest morph in ms (velocity 127)");
-    setupTime(maxTime_, 5000.0, "Longest morph in ms (velocity 1)");
-    morphTime_.setSkewFactorFromMidPoint(100.0);
-    maxTime_.setSkewFactorFromMidPoint(1000.0);
+    setupBox(timeBox_, 2000.0, "Fixed morph time in ms (velocity mode OFF) - drag or double-click to type");
+    setupBox(minBox_, 2000.0, "Shortest morph in ms (velocity 127)");
+    setupBox(maxBox_, 5000.0, "Longest morph in ms (velocity 1)");
+
+    timeLabel_.setText("Time", juce::dontSendNotification);
+    minLabel_.setText("Min", juce::dontSendNotification);
+    maxLabel_.setText("Max", juce::dontSendNotification);
+    for (juce::Label* l : { &timeLabel_, &minLabel_, &maxLabel_ }) {
+        l->setFont(juce::Font(11.0f));
+        l->setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+        addAndMakeVisible(*l);
+    }
 
     lastLabel_.setText("Last: -", juce::dontSendNotification);
     lastLabel_.setFont(juce::Font(11.0f));
     lastLabel_.setColour(juce::Label::textColourId, juce::Colour(0xff9fd66b));
     lastLabel_.setTooltip("Last note received by TriggerVoice (verify C5 = MIDI 60 in FL)");
     addAndMakeVisible(lastLabel_);
-
-    minLabel_.setText("Min", juce::dontSendNotification);
-    minLabel_.setFont(juce::Font(11.0f));
-    minLabel_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
-    addAndMakeVisible(minLabel_);
-
-    maxLabel_.setText("Max", juce::dontSendNotification);
-    maxLabel_.setFont(juce::Font(11.0f));
-    maxLabel_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
-    addAndMakeVisible(maxLabel_);
 }
 
 void NotesPanel::paint(juce::Graphics& g)
@@ -80,26 +73,27 @@ void NotesPanel::paint(juce::Graphics& g)
 
 void NotesPanel::resized()
 {
-    title_.setBounds(8, 2, 150, 16);
-    baseLabel_.setBounds(8, 21, 30, 20);
-    baseNote_.setBounds(38, 21, 76, 20);
-    velMode_.setBounds(120, 21, 150, 20);
-    timeLabel_.setBounds(8, 45, 30, 18);
-    morphTime_.setBounds(38, 45, 94, 18);
-    lastLabel_.setBounds(140, 45, 128, 18);
-    minLabel_.setBounds(8, 66, 26, 18);
-    minTime_.setBounds(34, 66, 98, 18);
-    maxLabel_.setBounds(140, 66, 28, 18);
-    maxTime_.setBounds(168, 66, 100, 18);
+    const int w = getWidth();
+    title_.setBounds(8, 2, w - 16, 15);
+    baseLabel_.setBounds(8, 20, 30, 18);
+    baseNote_.setBounds(40, 20, 92, 18);
+    velMode_.setBounds(8, 41, w - 16, 18);
+    timeLabel_.setBounds(8, 62, 32, 16);
+    timeBox_.setBounds(42, 62, 62, 16);
+    lastLabel_.setBounds(112, 62, w - 120, 16);
+    minLabel_.setBounds(8, 82, 26, 16);
+    minBox_.setBounds(36, 82, 60, 16);
+    maxLabel_.setBounds(102, 82, 28, 16);
+    maxBox_.setBounds(132, 82, 60, 16);
 }
 
 void NotesPanel::sendSettings()
 {
     cached_.baseNote = baseNote_.getSelectedId() - 1;
     cached_.velocityMode = velMode_.getToggleState();
-    cached_.morphTimeMs = static_cast<float>(morphTime_.getValue());
-    cached_.minTimeMs = static_cast<float>(minTime_.getValue());
-    cached_.maxTimeMs = static_cast<float>(maxTime_.getValue());
+    cached_.morphTimeMs = static_cast<float>(timeBox_.getValue());
+    cached_.minTimeMs = static_cast<float>(minBox_.getValue());
+    cached_.maxTimeMs = static_cast<float>(maxBox_.getValue());
     plugin_.uiSetSettings(cached_);
 }
 
@@ -110,16 +104,16 @@ void NotesPanel::refresh(const State& s, int lastNote, int lastVel)
         baseNote_.setSelectedId(cached_.baseNote + 1, juce::dontSendNotification);
     if (velMode_.getToggleState() != cached_.velocityMode)
         velMode_.setToggleState(cached_.velocityMode, juce::dontSendNotification);
-    if (std::abs(morphTime_.getValue() - cached_.morphTimeMs) > 0.5)
-        morphTime_.setValue(cached_.morphTimeMs, juce::dontSendNotification);
-    if (std::abs(minTime_.getValue() - cached_.minTimeMs) > 0.5)
-        minTime_.setValue(cached_.minTimeMs, juce::dontSendNotification);
-    if (std::abs(maxTime_.getValue() - cached_.maxTimeMs) > 0.5)
-        maxTime_.setValue(cached_.maxTimeMs, juce::dontSendNotification);
+    if (!timeBox_.isBusy() && timeBox_.getValue() != cached_.morphTimeMs)
+        timeBox_.setValue(cached_.morphTimeMs);
+    if (!minBox_.isBusy() && minBox_.getValue() != cached_.minTimeMs)
+        minBox_.setValue(cached_.minTimeMs);
+    if (!maxBox_.isBusy() && maxBox_.getValue() != cached_.maxTimeMs)
+        maxBox_.setValue(cached_.maxTimeMs);
 
-    morphTime_.setEnabled(!cached_.velocityMode);
-    minTime_.setEnabled(cached_.velocityMode);
-    maxTime_.setEnabled(cached_.velocityMode);
+    timeBox_.setEnabled(!cached_.velocityMode);
+    minBox_.setEnabled(cached_.velocityMode);
+    maxBox_.setEnabled(cached_.velocityMode);
 
     lastLabel_.setText(lastNote >= 0
         ? "Last: " + noteName(lastNote) + " v" + juce::String(lastVel)

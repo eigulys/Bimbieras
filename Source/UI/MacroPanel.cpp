@@ -22,9 +22,8 @@ MacroPanel::MacroPanel(BimbierasPlugin& plugin, std::function<void(int)> onSelec
         labels_[i].onClick = [this, i] { if (onSelect_) onSelect_(i); };
         addAndMakeVisible(labels_[i]);
 
-        // LED = macro activator (D2). Round 9 theme pass paints a real lamp.
-        leds_[i].setButtonText("I");
-        leds_[i].setClickingTogglesState(false);
+        // LED = macro activator (D2): a lamp that replaces the old "I" button.
+        // Deactivating keeps assignments and FL links; the knob stays draggable.
         leds_[i].setTooltip("Activate / deactivate this macro (assignments and FL links are kept)");
         leds_[i].onClick = [this, i] { toggleMacro(i); };
         addAndMakeVisible(leds_[i]);
@@ -71,10 +70,8 @@ void MacroPanel::refresh(const State& s)
     lastMask_ = s.macroActive;
     for (int i = 0; i < kMaxMacros; ++i) {
         const bool on = (s.macroActive & (1u << i)) != 0;
-        leds_[i].setToggleState(on, juce::dontSendNotification);
-        leds_[i].setColour(juce::TextButton::buttonOnColourId, on
-            ? juce::Colour(0xff9fd66b) : juce::Colour(0xff55555a));
-        // Inactive macro: greyed knob, dragging still edits the stored value.
+        leds_[i].setOn(on);
+        // Inactive macro: greyed lamp + knob, dragging still edits the stored value.
         knobs_[i].setAlpha(on ? 1.0f : 0.45f);
         if (std::abs(knobs_[i].getValue() - s.macros[i]) > 1e-4)
             knobs_[i].setValue(s.macros[i], juce::dontSendNotification);

@@ -98,11 +98,14 @@ void SnapshotPanel::paint(juce::Graphics& g)
         }
     }
 
-    const auto c = toScreen(cached_.morphX, cached_.morphY);
-    g.setColour(juce::Colours::white);
-    g.drawEllipse(c.x - 5.f, c.y - 5.f, 10.f, 10.f, 1.5f);
-    g.drawLine(c.x - 9.f, c.y, c.x + 9.f, c.y, 1.0f);
-    g.drawLine(c.x, c.y - 9.f, c.x, c.y + 9.f, 1.0f);
+    // The morph cursor lives only in the Free view; Matrix hides it (D5).
+    if (cached_.settings.morphView == 0) {
+        const auto c = toScreen(cached_.morphX, cached_.morphY);
+        g.setColour(juce::Colours::white);
+        g.drawEllipse(c.x - 5.f, c.y - 5.f, 10.f, 10.f, 1.5f);
+        g.drawLine(c.x - 9.f, c.y, c.x + 9.f, c.y, 1.0f);
+        g.drawLine(c.x, c.y - 9.f, c.x, c.y + 9.f, 1.0f);
+    }
 }
 
 void SnapshotPanel::resized()
@@ -188,21 +191,35 @@ void SnapshotPanel::mouseDown(const juce::MouseEvent& e)
         return;
     }
 
+    const bool matrix = cached_.settings.morphView == 1;
+
     const auto surf = surfaceBounds();
     if (!surf.contains(e.position))
         return;
     const auto p = e.position;
+
+    if (matrix) {
+        // Matrix is a snapshot picker: the morph cursor is hidden and not
+        // draggable here (D5); a cell click recalls instantly (engine side).
+        const int slot = cellAt(p);
+        if (slot >= 0) {
+            selected_ = slot;
+            pressSlot_ = slot;
+            repaint();
+        }
+        return;
+    }
+
     const auto c = toScreen(cached_.morphX, cached_.morphY);
     if (c.getDistanceFrom(p) <= 10.f) {
         dragCursor_ = true;
         return;
     }
-    const int slot = cached_.settings.morphView == 1 ? cellAt(p) : nodeAt(p);
+    const int slot = nodeAt(p);
     if (slot >= 0) {
         selected_ = slot;
         pressSlot_ = slot;
-        if (cached_.settings.morphView == 0)
-            dragNode_ = slot;   // may become a drag; a plain click recalls
+        dragNode_ = slot;   // may become a drag; a plain click recalls
         repaint();
         return;
     }
@@ -215,6 +232,9 @@ void SnapshotPanel::mouseDown(const juce::MouseEvent& e)
 
 void SnapshotPanel::mouseDrag(const juce::MouseEvent& e)
 {
+    // Matrix has no draggable cursor/nodes (D5); a cell is a pure click target.
+    if (cached_.settings.morphView == 1)
+        return;
     moved_ = true;
     float x, y;
     fromScreen(e.position, x, y);

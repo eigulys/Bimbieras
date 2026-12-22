@@ -90,14 +90,18 @@ void PluginEditor::layoutBase()
     macroPanel_.setBounds(8, 40, W - 16, 104);
 
     const int y = 148;
-    const int bottomH = H - 8 - y;
+    const int colBottom = H - 8;
     const int assignW = 210;
-    assignPanel_.setBounds(8, y, assignW, bottomH);
+    const int notesH = 132;
+    // Left column: assignments on top, note trigger compact below (Next 2).
+    assignPanel_.setBounds(8, y, assignW, colBottom - y - notesH - 6);
+    notesPanel_.setBounds(8, colBottom - notesH, assignW, notesH);
+    // Right column: morph (A/B + auto strip) on top, snapshots fill the rest.
     const int mx = 8 + assignW + 8;
     const int mw = W - 8 - mx;
-    morphPanel_.setBounds(mx, y, mw, 84);
-    notesPanel_.setBounds(mx, y + bottomH - 88, mw, 88);
-    snapPanel_.setBounds(mx, y + 90, mw, juce::jmax(60, bottomH - 90 - 88 - 6));
+    const int morphH = 96;
+    morphPanel_.setBounds(mx, y, mw, morphH);
+    snapPanel_.setBounds(mx, y + morphH + 6, mw, colBottom - (y + morphH + 6));
 
     curveEditor_.setBounds(0, 0, W, H);
 }

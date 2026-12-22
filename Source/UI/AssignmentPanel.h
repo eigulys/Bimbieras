@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Bridge/BimbierasPlugin.h"
+#include "UI/LedButton.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -10,15 +11,16 @@ namespace bimbieras {
 
 // Per-macro assignments: 12 rows that are always visible (D2). Row k is
 // pre-bound to A(k+1). A row is: point selector (A1..A60), a miniature of the
-// transfer curve, "..." curve editor and the row LED (activator). There are no
-// "+"/"x" buttons and no min/max any more - the curve (including its free
-// endpoints) defines the whole range (D6). The curve editor itself lives in
-// PluginEditor so it gets the whole window.
+// transfer curve, and the row LED (activator). There are no "+"/"x" or "..."
+// buttons and no min/max any more - the curve (including its free endpoints)
+// defines the whole range (D6). Clicking the miniature opens the curve editor
+// (which lives in PluginEditor so it gets the whole window).
 class AssignmentPanel : public juce::Component {
 public:
     explicit AssignmentPanel(BimbierasPlugin& plugin);
     void paint(juce::Graphics& g) override;
     void resized() override;
+    void mouseDown(const juce::MouseEvent& e) override;
     void setMacro(int m);
     void refresh(const State& s);
 
@@ -39,8 +41,7 @@ private:
 
     struct Row {
         juce::ComboBox out;
-        juce::TextButton edit;
-        juce::TextButton led;
+        LedButton led;
     };
     Row rows_[kMaxAssignments];
     juce::Label title_;

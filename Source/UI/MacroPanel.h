@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Bridge/BimbierasPlugin.h"
+#include "UI/LedButton.h"
 #include "UI/MenuSlider.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -33,7 +34,7 @@ private:
 
     MenuSlider knobs_[kMaxMacros];
     juce::TextButton labels_[kMaxMacros];
-    juce::TextButton leds_[kMaxMacros];   // activation toggle
+    LedButton leds_[kMaxMacros];   // activation lamp
 };
 
 } // namespace bimbieras

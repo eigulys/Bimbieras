@@ -1,5 +1,7 @@
 #pragma once
 
+#include "UI/LedButton.h"
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <cmath>
@@ -40,6 +42,9 @@ public:
         setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xff9fd66b));
         setColour(juce::ScrollBar::thumbColourId, juce::Colour(0xff55555a));
         setColour(juce::ScrollBar::trackColourId, juce::Colour(0xff2d2d30));
+        // Activation lamps (E4). Round-9 theme pass re-skins these to orange + glow.
+        setColour(LedButton::OnColourId, juce::Colour(0xff9fd66b));
+        setColour(LedButton::OffColourId, juce::Colour(0xff55555a));
     }
 
     juce::Font getTextButtonFont(juce::TextButton&, int buttonHeight) override

@@ -19,16 +19,8 @@ AssignmentPanel::AssignmentPanel(BimbierasPlugin& plugin)
         r.out.setTooltip("Assignment point (internal controller) this macro drives");
         addAndMakeVisible(r.out);
 
-        r.edit.setButtonText("...");
-        r.edit.setTooltip("Edit the curve (breakpoints, grid snap)");
-        r.edit.onClick = [this, k] {
-            if (onEditCurve_)
-                onEditCurve_(k);
-        };
-        addAndMakeVisible(r.edit);
-
         // LED = row activator (D2/D3): off freezes the point, nothing is sent.
-        r.led.setButtonText("I");
+        // The curve shape is clicked directly to open the editor (no "..." button).
         r.led.setTooltip("Activate / deactivate this assignment (curve and point are kept)");
         r.led.onClick = [this, k] { toggleRow(k); };
         addAndMakeVisible(r.led);
@@ -43,7 +35,8 @@ int AssignmentPanel::rowPitch() const
 juce::Rectangle<int> AssignmentPanel::sparkRect(int k) const
 {
     const int pitch = rowPitch();
-    return { 56, 28 + k * pitch + (pitch - 16) / 2, getWidth() - 112, 16 };
+    // Fills the space between the point selector and the row LED.
+    return { 56, 28 + k * pitch + (pitch - 16) / 2, getWidth() - 56 - 30, 16 };
 }
 
 void AssignmentPanel::paint(juce::Graphics& g)
@@ -87,9 +80,20 @@ void AssignmentPanel::resized()
         Row& r = rows_[k];
         const int y = 28 + k * pitch + (pitch - 20) / 2;
         r.out.setBounds(8, y, 44, 20);
-        r.edit.setBounds(getWidth() - 50, y, 24, 20);
-        r.led.setBounds(getWidth() - 24, y, 20, 20);
+        r.led.setBounds(getWidth() - 22, y + 1, 18, 18);
     }
+}
+
+void AssignmentPanel::mouseDown(const juce::MouseEvent& e)
+{
+    // Clicking a curve miniature opens the curve editor for that row (D/Next 3).
+    if (e.mods.isPopupMenu() || !onEditCurve_)
+        return;
+    for (int k = 0; k < kMaxAssignments; ++k)
+        if (sparkRect(k).contains(e.position.toInt())) {
+            onEditCurve_(k);
+            return;
+        }
 }
 
 void AssignmentPanel::setMacro(int m)
@@ -149,9 +153,7 @@ void AssignmentPanel::refresh(const State& s)
         Row& r = rows_[k];
         if (r.out.getSelectedId() != a.out + 1)
             r.out.setSelectedId(a.out + 1, juce::dontSendNotification);
-        r.led.setToggleState(a.active, juce::dontSendNotification);
-        r.led.setColour(juce::TextButton::buttonOnColourId, a.active
-            ? juce::Colour(0xff9fd66b) : juce::Colour(0xff55555a));
+        r.led.setOn(a.active);
         r.out.setAlpha(a.active ? 1.0f : 0.6f);
     }
     repaint();
