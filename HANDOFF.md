@@ -50,8 +50,8 @@
   - **Deploy patvirtintas šviežias be UAC:** FL'e įdiegtas DLL **binariškai identiškas** `build\dist\Bimbieras_x64.dll` (`fc /b` — no differences; abu 2026-12-22 20:18, 2 234 368 B) → `install-admin.bat` nereikalingas. Jei FL buvo atidarytas prieš DLL pakeitimą — instanciją pašalinti ir įkelti iš naujo arba restartuoti FL.
   - Dokumentai sinchronizuoti su E2–E5: `README.md` (1814 patikrų, preview vardai, **miniatiūros click** vietoj „...“, **aspect-snap** vietoj letterbox, **Auto morph** + **ValueBox** naudojimo aprašymai, Matrix žymeklis paslėptas, **E6 checklist** perrašytas pagal `PLAN.md` E6 + 8 rato likučius), `ARCHITECTURE.md` (statusas E0–E5, §3.3 E5 layout/LED/ValueBox/auto strip, pasenusi „plokščia tamsi tema“ pašalinta, §8 + 9 rato empiriniai klausimai), `HANDOFF.md`.
   - **Laukia vartotojo:** FL 2026 empiriniai testai — `README.md` „Checklist“ (tas pats kaip `PLAN.md` E6 žingsnis 2): tema/logo pagal mockup, aspect-snap FL'e (`setSize` + `FHD_EditorResized`, `FPD_WindowMinMax` kvadratas), LED/freeze, note stack, Matrix instant + perjungimas be šuolio, kreivės galai/presetai/z-order, kamuoliukas + CPU, ValueBox drag/type, .flp v4 + legacy → default, repaint kaina; 8 rato likučiai: RMB meniu, A1–A60 link'inimas, smoothing pojūtis, HiDPI/mojibake. **E1 link eksperimentų kartoti nereikia** (uždaryta 2026-12-15, D12 fallback).
-  - Po rezultatų: smulkūs fix'ai arba ribų fiksavimas → sesijos pabaigoje commit + push `origin/main` (tvarka „Sesijos pabaiga").
-- **Sesija uždaryta 2026-12-22 po E5; E6 pradėta toliau tą pačią dieną.** E5 FL patikros punktai dabar E6 checklist'e (žr. aukščiau).
+  - Po rezultatų: smulkūs fix'ai arba ribų fiksavimas → galutinis E6 commit + push `origin/main` (tvarka „Sesijos pabaiga").
+- **Sesija uždaryta 2026-12-22 po E6 dalies** (dokumentų commit `b26d39d`). **Vartotojo sprendimas: FL 2026 testus atlieka kitoje sesijoje** ir praneš checklist rezultatus; deploy/docs šiame etape jau patikrinti. Kita sesija: priimk rezultatus → fix'ai/ribos → galutinis E6 commit + push.
 
 ## TL;DR būsena (8 ratas)
 
@@ -78,7 +78,7 @@
 
 ## Naujos sesijos pradžia
 
-1. Perskaityk šio failo „9 rato būsena“ skiltį + `PLAN.md` (E0–E6 vykdymo planas) + `GRILLING.md` 9 ratą (E3/E4/E5 rezultatai + R10/R11/R12). **E0–E5 padaryti, E6 vykdomas** (build/testai/preview + deploy patikra + dokumentai ✅; laukia vartotojo FL 2026 checklist rezultatų, po jų — fix'ai/ribos + commit/push).
+1. Perskaityk šio failo „9 rato būsena“ skiltį + `PLAN.md` (E0–E6 vykdymo planas) + `GRILLING.md` 9 ratą (E3/E4/E5 rezultatai + R10/R11/R12). **E0–E5 padaryti, E6 vykdomas** (build/testai/preview + deploy patikra + dokumentai ✅, commit `b26d39d`; vartotojas FL 2026 checklist rezultatus praneš **kitoje sesijoje** — 2026-12-22 sprendimas; priimk juos, tada fix'ai/ribos + galutinis commit/push).
 2. E6 metu reikės vartotojo FL 2026 testų (`README.md` „Checklist“ = `PLAN.md` E6 checklist). Deploy jau šviežias; jei FL buvo atidarytas prieš DLL pakeitimą — restartuoti FL arba perkrauti instanciją.
 3. **SDK iš naujo netyrinėti** — faktai `SDK-RESEARCH*.md` + `FL-NATIVE-PLUGIN-MANUAL.md`.
 4. Leidimų neklausinėti — tik sprendimų neaiškumai (vartotojo nurodymas).
