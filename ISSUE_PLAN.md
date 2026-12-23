@@ -80,13 +80,13 @@ Note stack (E2) · Matrix (E2/E4) · ValueBox (E4) · Repaint cost / ValueBox & 
   - Guarantee X exactly 0/1 in every path (drag, preset apply, engine clamp).
   - Regression: `SetCurvePoints` near-boundary X (0.999/0.001) → exact 0/1, endpoint Y free, no boundary interior-point injection.
 - **Verify:** `build\BimbierasTests.exe`; manual FL 2026 — drag both endpoint Ys, inversion without jumps.
-- **STATUS 2026-12-23 — ĮGYVENDINTA (lausia vartotojo FL 2026 patikros).** `build.bat` žalias, `BimbierasTests.exe` **1903 / 0** (buvo 1865; nauja `testCurveBoundarySnap`), `BimbierasPreview.exe` → `User/ui-check-r13-5-boundary-760.png` (galai kampuose, vidinis taškas matomu segmentu nuo sienos).
+- **STATUS 2026-12-23 — ✅ ĮGYVENDINTA IR UŽDARYTA (FL 2026 patikta, R13 žemiau).** `build.bat` žalias, `BimbierasTests.exe` **1903 / 0** (buvo 1865; nauja `testCurveBoundarySnap`), `BimbierasPreview.exe` → `User/ui-check-r13-5-boundary-760.png` (galai kampuose, vidinis taškas matomu segmentu nuo sienos).
   - **Papildoma šakninė priežastis (ne tik `plot_.contains`):** `mouseDrag` vidinio taško ribų klampas (`hi = galo X − 0.001f`) ir grid snap'as leisdavo **0.999 / 0.001** vidinį tašką — sub-pikselio „pseudo-galą" su rezidualiu segmentu. Tai ir yra issue aprašytas „antras galas, kuris atrodo sukimptas į ašį, bet turi X atstumą".
   - **DONE:** vienas `Curve.h/.cpp` `normalizeCurvePoints()` + `kCurveBoundaryGap = 1/32` (lygus smulkiausiam grid žingsniui) — taikomas **visuose** taškų šaltiniuose: `Engine::SetCurvePoints` (pakeitė rankinį `tmp[0].x=0`/`tmp[n-1].x=1`), `Persistence::treeToState`, `CurvePresets::parse`/`addOrReplace`, `CurveEditor::open` (+ `sendPoints()` jei pakeista) ir `applySelectedPreset`. Vidiniai X **clamp'inami**, ne trinami (`pointCount` stabilus, Y išsaugomas).
   - **DONE (UI):** `mouseDown` dabar hit-test'ina **prieš** ribas (galai sugriebiami ant pat plotės, +4 px prieva; dvigubam klikui prieva netaikoma); įterpimas atmestas krašto juostoje po grid snap'o; vidinio taško drag = **clamp → grid → clamp** (snap'as negali išstumti ant 0/1); galų X suvirinamas **po** `applyGrid` (kaip ir buvo).
   - **Neliesta:** D6/D7 semantika, kreivės piešimas, banko formatas, `kStateVersion = 4` (naujų laukų nėra), #6 (CurveEditor — daromas po #5).
   - **R13 (2026-12-23, po vartotojo FL 2026 patikros):** abiejų galų Y drag nuo pat krašto, invertavimas ir diapazonas — **PATVIRTINTA** („juda normaliai, viskas ok"; `User/2026-12-23_19-09.png`). Likusi pretenzija: `1/32` juosta prie vertikalių sienų buvo negyva (klikas — jokių veiksmų). **Sprendimas (vartotojo pasirinkimas):** klikas juostoje sugriebia artimiausią galą ir tempia jo Y — UI-only pataisymas `CurveEditor::mouseDown`, invariantas (vidinis taškas ne arčiau kaip `kCurveBoundaryGap`) nepažeistas. Regresija: `Tests/UiPreview.cpp` pelės gestų patikros (7, exit code) — `BimbierasPreview.exe` visos `ok`; `BimbierasTests.exe` 1903/0.
-  - **Liko vartotojui:** viena FL 2026 patikra — ar klikas į vertikalų plotės kraštą (ne į kvadratėlį) pradeda to galo tempimą. **Po jos — issue #5 uždarymas** (gh: „C:\Program Files\GitHub CLI\gh.exe issue close 5"). Deploy: `build\dist\Bimbieras_x64.dll` (20:11) per `install-admin.bat` (be admin `install-fl` → Permission denied).
+  - **STATUS 2026-12-23 — ✅ UŽDARYTA.** FL 2026 pakartotina patikra praėjo sėkmingai: klikas į vertikalų plotės kraštą (ne į kvadratėlį) pradeda to galo tempimą. Deploy patvirtintas (`fc /b` su `build\dist` — no differences, 20:11). GitHub issue **#5 uždarytas** su statuso komentaru (`issues/5#issuecomment-8003834437`).
 
 ### #4 — Auto cursor Spin/Inertia redesign (0–100 UI scale optional) — P1
 - **Tier:** `qwen4-max (high)` — physics behavior redesign + serialization bump.
@@ -160,7 +160,7 @@ Note stack (E2) · Matrix (E2/E4) · ValueBox (E4) · Repaint cost / ValueBox & 
 1. **#9** (P0, high) — PluginEditor/Bridge resize path.
 2. **#8** (P0, medium) — engine emission semantics + Bridge dead-E1 removal (after #9 on BimbierasPlugin.cpp).
 3. Engine batch, sequential: **#2 + #3 together** (medium) → **#7** (high) → **#4** (high, lands the v5 bump).
-4. **#5** then **#6** (medium, CurveEditor; #5's engine touch serializes with step 3).
+4. **#6** (medium, CurveEditor) — **#5 UŽDARYTAS 2026-12-23** (FL patikta + R13 krašto juosta), todėl #6 dabar laisvas.
 5. **#1** quick scale fix (medium, Theme.h) — **parallel-safe at any point**; full editor deferred.
 
 Each issue: `build.bat` + `build\BimbierasTests.exe` green before moving on; UI changes also `BimbierasPreview.exe` with a **new PNG filename** (media cache serves stale overwrites). Session-end commit/push + HANDOFF update per README convention applies during execution.
@@ -185,7 +185,7 @@ All rev-1 clarifying questions are **resolved** by the finalized decisions above
 
 ## Closing action item
 
-- [ ] During execution: mark the **8 still-locked** passed items `[x]` in `README.md` (Note stack, Matrix, ValueBox, Repaint kaina, RMB meniu, A1–A60, Load A/B armed, Mojibake/HiDPI/„Last:"/Patcher Events/standby). **.flp item:** re-verify **v5** save/reload (+ v1–v4 → default) after the #4 bump, then mark `[x]` (v4 pass superseded). Remaining unchecked map: Tema/logo→#1, Resize→#9, LED+freeze→#8, Kreivė+presetai→#5/#6, Kamuoliukas→#4, Smoothing→#7, .flp→v5 re-test. **README not edited in this planning pass.**
+- [ ] During execution: mark the **8 still-locked** passed items `[x]` in `README.md` (Note stack, Matrix, ValueBox, Repaint kaina, RMB meniu, A1–A60, Load A/B armed, Mojibake/HiDPI/„Last:"/Patcher Events/standby). **.flp item:** re-verify **v5** save/reload (+ v1–v4 → default) after the #4 bump, then mark `[x]` (v4 pass superseded). Remaining unchecked map: Tema/logo→#1, Resize→#9, LED+freeze→#8, Kreivė+presetai→#6 (#5 UŽDARYTAS 2026-12-23), Kamuoliukas→#4, Smoothing→#7, .flp→v5 re-test. **README not edited in this planning pass.**
 
 ## Tooling note (model selection)
 

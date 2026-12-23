@@ -733,7 +733,7 @@ Klikas vertikalioje krašto juostoje **grobia artimiausią galą** ir tempia jo 
 
 - `build.bat` žalias; `BimbierasTests.exe` **1903 / 0** (jokių engine pakeitimų — #5 antra dalis yra UI-only).
 - `BimbierasPreview.exe` tapo **gestų regresija**: 7 patikros (`left square on the floor -> top`, `right square on the wall -> floor`, `left strip -> floor`, `right strip -> ceiling`, `click mid-plot adds`, `interior dragged to the wall`, `double-click deletes interior`) — visos `ok`, klaida grąžina nefailų skaičių exit code'u. Asertai lygina **variklio** būseną po gesto, ne tik editoriaus lokalią.
-- **Liko vartotojui:** viena greita FL 2026 patikra — ar klikas į kairę/dešinę sieną (ne į kvadratėlį) pradeda to galo tempimą. Tada issue **#5** uždarymas (`gh issue close 5`). Deploy: `build\dist\Bimbieras_x64.dll` (20:11) — į FL reikia `install-admin.bat` (elevated), ne `build.bat --target install-fl` (Permission denied be admin).
+- **BAIGTA 2026-12-23:** FL 2026 pakartotina patikra praėjo sėkmingai — klikas į vertikalų plotės kraštą (ne į kvadratėlį) pradeda to galo tempimą. Deploy patvirtintas: FL'e `Bimbieras_x64.dll` 20:11, `fc /b` su `build\dist` — no differences. GitHub issue **#5 uždarytas** su statuso komentaru (`https://github.com/eigulys/Bimbieras/issues/5#issuecomment-8003834437`).
 
 
 
