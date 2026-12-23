@@ -199,7 +199,7 @@ void CurveEditor::paint(juce::Graphics& g)
 
     g.setColour(palette::textDim());
     g.setFont(juce::Font(10.0f));
-    g.drawText("click: add   drag: move   dbl-click: delete   squares: vertical only",
+    g.drawText("click: add   drag: move   dbl-click: delete   edges: Y only",
                346, presetRowY(), juce::jmax(0, getWidth() - 354), 20, juce::Justification::right);
 }
 
@@ -262,12 +262,22 @@ void CurveEditor::mouseDown(const juce::MouseEvent& e)
         repaint();
         return;
     }
-    if (!plot_.toFloat().contains(p) || count_ >= kMaxCurvePoints)
+    if (!plot_.toFloat().contains(p))
         return;
     CurvePoint np = fromScreen(p);
+    // The boundary strip never holds interior points (#5), so instead of being a
+    // dead zone it pulls the nearest endpoint: a click anywhere on a vertical
+    // wall drags that wall's endpoint Y, which is the range / inversion gesture.
+    if (np.x < kCurveBoundaryGap || np.x > 1.f - kCurveBoundaryGap) {
+        dragIndex_ = (np.x < kCurveBoundaryGap) ? 0 : count_ - 1;
+        repaint();
+        return;
+    }
+    if (count_ >= kMaxCurvePoints)
+        return;
     applyGrid(np);
     if (np.x < kCurveBoundaryGap || np.x > 1.f - kCurveBoundaryGap)
-        return;   // the boundary strip belongs to the pinned endpoints
+        return;   // the snap pushed the click into the strip - that is an endpoint grab
     int at = 1;
     while (at < count_ - 1 && pts_[at].x < np.x)
         ++at;

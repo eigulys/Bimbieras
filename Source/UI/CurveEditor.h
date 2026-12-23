@@ -17,6 +17,8 @@ namespace bimbieras {
 // Endpoint X is welded after every snap (#5), and interior breakpoints stay
 // kCurveBoundaryGap away from the boundary, so no point can look like an
 // endpoint while keeping a residual gap that jumps the output at the range end.
+// That strip is not dead space: a click inside it grabs the nearest endpoint
+// (R13) - the wall itself is the range/inversion handle.
 // Below the grid row sits the global preset bank (D8): pick, save, apply, delete.
 class CurveEditor : public juce::Component {
 public:

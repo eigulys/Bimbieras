@@ -2,6 +2,7 @@
 // A stub TFruityPlugHost satisfies the SDK constructor; NewTick() is driven
 // manually so the seqlock mirror feeds the panels. Not part of the plugin.
 #include "Bridge/BimbierasPlugin.h"
+#include "UI/CurveEditor.h"
 #include "UI/PluginEditor.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -129,6 +130,131 @@ static void driveBoundaryCurve(BimbierasPlugin& plugin)
     plugin.NewTick();
 }
 
+// ---------------------------------------------------------------------------
+// #5/R13 gesture check: drives CurveEditor's real mouse handlers offscreen, so
+// endpoint dragging and the boundary strip are exercised by code and not only by
+// the data-path tests in BimbierasTests (which cannot link juce_gui_basics).
+// Every gesture is asserted against the engine-side curve it produced; the
+// failure count feeds the process exit code.
+// ---------------------------------------------------------------------------
+static int gGestureFails = 0;
+
+static CurveEditor* findCurveEditor(juce::Component& root)
+{
+    for (int i = 0; i < root.getNumChildComponents(); ++i) {
+        auto* c = root.getChildComponent(i);
+        if (c == nullptr)
+            continue;
+        if (auto* ce = dynamic_cast<CurveEditor*>(c))
+            return ce;
+        if (auto* nested = findCurveEditor(*c))
+            return nested;
+    }
+    return nullptr;
+}
+
+// Exact compare: endpoint X is welded, not approximated, and the grid steps used
+// here (0, 1/2, 1, 1/32) are all representable.
+static void checkCurve(const char* what, BimbierasPlugin& plugin, int pc, const CurvePoint* want)
+{
+    for (int i = 0; i < 3; ++i)
+        plugin.NewTick();
+    State s;
+    float outs[kMaxOuts];
+    bool ok = plugin.uiReadState(s, outs);
+    const Assignment* a = ok ? &s.assigns[0][0] : nullptr;
+    if (a != nullptr) {
+        ok = (a->pointCount == pc);
+        for (int i = 0; ok && i < pc; ++i)
+            ok = (a->points[i].x == want[i].x) && (a->points[i].y == want[i].y);
+    }
+    std::printf("%-34s %s  pc=%d", what, ok ? "ok" : "FAIL", a ? a->pointCount : -1);
+    if (a != nullptr)
+        for (int i = 0; i < a->pointCount; ++i)
+            std::printf(" {%7.4f,%7.4f}", static_cast<double>(a->points[i].x),
+                        static_cast<double>(a->points[i].y));
+    std::printf("\n");
+    if (!ok)
+        ++gGestureFails;
+}
+
+static void probeCurveGestures(BimbierasPlugin& plugin, PluginEditor& editor)
+{
+    Command c;
+    c.type = CmdType::SetCurvePoints;
+    c.a = 0;
+    c.b = 0;
+    c.ptCount = 2;
+    c.pts[0] = { 0.f, 0.f };
+    c.pts[1] = { 1.f, 1.f };
+    plugin.uiCommand(c);
+    for (int i = 0; i < 3; ++i)
+        plugin.NewTick();   // the editor reads the mirror, so the reset must land first
+
+    editor.setSize(760, 760);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(120);
+    editor.showCurveEditorForPreview(0, 0);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(120);
+
+    CurveEditor* ce = findCurveEditor(editor);
+    if (ce == nullptr) {
+        std::printf("FAIL CurveEditor not found in the tree\n");
+        ++gGestureFails;
+        return;
+    }
+
+    juce::MouseInputSource src = juce::Desktop::getInstance().getMainMouseSource();
+    const juce::Time t;
+    auto send = [&](void (juce::MouseListener::*m)(const juce::MouseEvent&), float x, float y,
+                    int clicks, bool dragged) {
+        const juce::Point<float> p(x, y);
+        const juce::MouseEvent e(src, p, juce::ModifierKeys::leftButtonModifier, 1.f, 0.f, 0.f,
+                                 0.f, 0.f, ce, ce, t, p, t, clicks, dragged);
+        (ce->*m)(e);
+    };
+    auto gesture = [&](float grabX, float grabY, float endX, float endY) {
+        send(&juce::MouseListener::mouseDown, grabX, grabY, 1, false);
+        for (int i = 1; i <= 10; ++i)
+            send(&juce::MouseListener::mouseDrag,
+                 grabX + (endX - grabX) * (static_cast<float>(i) / 10.f),
+                 grabY + (endY - grabY) * (static_cast<float>(i) / 10.f), 1, true);
+        send(&juce::MouseListener::mouseUp, endX, endY, 1, true);
+    };
+
+    // plot_ at 760x760 = (10, 30, 740, 670): walls x=10 / x=750, floor y=700,
+    // ceiling y=30. The markers sit exactly on those edges.
+    const CurvePoint wTop[]     = { { 0.f, 1.f }, { 1.f, 1.f } };
+    const CurvePoint inverted[] = { { 0.f, 1.f }, { 1.f, 0.f } };
+    const CurvePoint wBottom[]  = { { 0.f, 0.f }, { 1.f, 0.f } };
+    const CurvePoint upright[]  = { { 0.f, 0.f }, { 1.f, 1.f } };
+    const CurvePoint added[]    = { { 0.f, 0.f }, { 0.5f, 0.5f }, { 1.f, 1.f } };
+    const CurvePoint clamped[]  = { { 0.f, 0.f }, { kCurveBoundaryGap, 0.5f }, { 1.f, 1.f } };
+    const CurvePoint deleted[]  = { { 0.f, 0.f }, { 1.f, 1.f } };
+
+    // 1) both endpoint squares grab ON the boundary edge (the old contains() bug)
+    gesture(10.f, 700.f, 10.f, 30.f);
+    checkCurve("left square on the floor -> top", plugin, 2, wTop);
+    gesture(750.f, 30.f, 750.f, 700.f);
+    checkCurve("right square on the wall -> floor", plugin, 2, inverted);
+
+    // 2) R13: the boundary strip grabs the nearest endpoint instead of doing
+    //    nothing, so the wall itself inverts the range without any marker hunt
+    gesture(14.f, 350.f, 14.f, 700.f);
+    checkCurve("left strip -> floor", plugin, 2, wBottom);
+    gesture(746.f, 350.f, 746.f, 30.f);
+    checkCurve("right strip -> ceiling", plugin, 2, upright);
+
+    // 3) interior points still add mid-plot and stop one grid step off the wall
+    gesture(380.f, 365.f, 380.f, 365.f);
+    checkCurve("click mid-plot adds", plugin, 3, added);
+    gesture(380.f, 365.f, 4.f, 365.f);
+    checkCurve("interior dragged to the wall", plugin, 3, clamped);
+
+    // 4) double-click removes it again (no endpoint bonus there)
+    send(&juce::MouseListener::mouseDoubleClick, 33.f, 365.f, 2, false);
+    checkCurve("double-click deletes interior", plugin, 2, deleted);
+}
+
 // Push a settings change and let the engine apply it so the mirror feeds panels.
 static void applySettings(BimbierasPlugin& plugin, const Settings& st)
 {
@@ -211,7 +337,12 @@ int main()
         driveBoundaryCurve(plugin);
         editor.showCurveEditorForPreview(0, 0);
         shot(editor, 760, 760, root.getChildFile("User/ui-check-r13-5-boundary-760.png"));
+        probeCurveGestures(plugin, editor);
+        if (gGestureFails != 0)
+            std::printf("gesture checks FAILED: %d\n", gGestureFails);
+        else
+            std::printf("gesture checks: all ok\n");
     }
     juce::shutdownJuce_GUI();
-    return 0;
+    return gGestureFails == 0 ? 0 : 1;
 }

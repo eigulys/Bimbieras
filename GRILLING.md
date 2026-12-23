@@ -713,5 +713,28 @@ Dvi nepriklausomos priežastys, kurios abi kuria tą patį simptomą:
 - **Laukia vartotojo FL 2026 patikros** (`README.md` checklist „Kreivė + presetai (E3) + galų tikslumas (#5)"): ar abu galai tempiami nuo pat plotės krašto, ar po Grid snap'o galas lieka tiksliai kampe, ar invertavimas be šuolio, ar miniatiūra vis dar sutampa su editoriumi. Issue **#5 lieka atidarytas** iki to patvirtinimo (kaip #8/#9).
 
 
+# ISSUE_PLAN vykdymas — #5 FL patikra + R13 krašto juosta (2026-12-23)
+
+## Vartotojo FL 2026 patikra (19:09 kadras, `User/2026-12-23_19-09.png`)
+
+**Patvirtinta:** galų Y drag veikia — kvadratėliai sugriebiami ant pat plotės, **invertavimas ir diapazonas veikia** („juda normaliai, viskas ok"). Issue #5 pradinė pretenzija uždaryta behavior'iškai.
+
+**Likusi pretenzija:** `1/32` juosta prie vertikalių sienų buvo **negyva** — klikas joje nedaro nieko, o vidinis taškas sustojo tiksliai ties 0.03125 / 0.96875 (kadre matyti du „prišlieję" taškai su kaku segmentu iki kampo). Vartotojas tai interpretavo kaip „negalima padėti taško ant vertikalios kraštinės".
+
+## Diagnozė (ne spėjimas — offscreen pelės zondas)
+
+Prieš keičiant elgseną buvo pastatytas sintetinis `CurveEditor` gestų zondas (`Tests/UiPreview.cpp`: tikri `juce::MouseEvent` → `mouseDown/mouseDrag/mouseUp`, koordinatės pagal realią `plot_` = 10,30,740,670). Rezultatas: **galų tempimas kode veikia** (2 taškai `{0,0}{1,1}` → `{0,1}{1,0}` per du grip'us), todėl kaltė buvo ne hit-test'e, o tame, kad juosta tyčia grąžindavo `return` be jokio veiksmo. Kadras tai patvirtino: pikselių nuskaitymas (774×797 PNG) — oranžinė linija eina x 16..755, t. y. abu galai tiksliai ant sienų, vidiniai taškai ties 39 px ir 732 px = lygiai `1/32` ir `31/32`.
+
+## R13 sprendimas (vartotojo pasirinkimas)
+
+Klikas vertikalioje krašto juostoje **grobia artimiausią galą** ir tempia jo Y (variantas „Tempia artimiausią galą", ne „susiliejimas su vidiniu tašku"). Invariantas nepažeistas: vidinis taškas vis tiek nesileidžia arčiau nei `kCurveBoundaryGap`, todėl „pseudo-galo" su rezidualiu segmentu grėsmė išlieka nuginkluota, o negyva zona dingo. Užuomina apačioje pakeista į `edges: Y only`.
+
+## R13 rezultatas (2026-12-23)
+
+- `build.bat` žalias; `BimbierasTests.exe` **1903 / 0** (jokių engine pakeitimų — #5 antra dalis yra UI-only).
+- `BimbierasPreview.exe` tapo **gestų regresija**: 7 patikros (`left square on the floor -> top`, `right square on the wall -> floor`, `left strip -> floor`, `right strip -> ceiling`, `click mid-plot adds`, `interior dragged to the wall`, `double-click deletes interior`) — visos `ok`, klaida grąžina nefailų skaičių exit code'u. Asertai lygina **variklio** būseną po gesto, ne tik editoriaus lokalią.
+- **Liko vartotojui:** viena greita FL 2026 patikra — ar klikas į kairę/dešinę sieną (ne į kvadratėlį) pradeda to galo tempimą. Tada issue **#5** uždarymas (`gh issue close 5`). Deploy: `build\dist\Bimbieras_x64.dll` (20:11) — į FL reikia `install-admin.bat` (elevated), ne `build.bat --target install-fl` (Permission denied be admin).
+
+
 
 
