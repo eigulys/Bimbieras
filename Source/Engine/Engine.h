@@ -54,11 +54,18 @@ public:
     bool readMirror(State& s, float outVals[kMaxOuts]) const;
 
 private:
+    // Which source last drove the macros (#7). A takeover by a different
+    // source glides from the current effective values to the new target over
+    // smoothingMs (retargeting while the source keeps writing); the same
+    // source in steady state writes instantly. Knobs always write instantly.
+    enum class Drive : uint8_t { None, Surface, AB, Note, Knob };
+
     void applyCommand(const Command& c);
     void applyFader();
     void loadScene(bool isA, int slot);
     bool surfaceValues(float x, float y, float out[kMaxMacros]) const;
     void evaluateSurface();
+    void writeMacros(const float target[kMaxMacros], Drive src);
     void startModeGlide();
     void cancelModeGlide();
     void cancelMorphGlide();
@@ -87,10 +94,12 @@ private:
 
     MorphSurface surface_;
 
-    // Mode-transition glide (#7): a Free<->Matrix view switch or Auto ON
-    // glides the macros from their current effective values to the new mode's
-    // target over smoothingMs. Direct macro/fader/cursor writes cancel it
-    // instantly; while it runs, the autonomous ball waits at the cursor.
+    Drive drive_ = Drive::None;
+
+    // Macro glide (#7): view switch / Auto ON / drive-source takeover. Smooth-
+    // step from the effective values at the start to the target over
+    // smoothingMs; the owning source retargets it while it runs. Knob writes
+    // and flush cancel it (snap to target); note morph hands over from current.
     bool  modeGlideActive_ = false;
     float modeGlideFrom_[kMaxMacros] = {};
     float modeGlideTo_[kMaxMacros] = {};

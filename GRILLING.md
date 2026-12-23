@@ -780,10 +780,25 @@ Klikas vertikalioje krašto juostoje **grobia artimiausią galą** ir tempia jo 
 
 ## #7 rezultatas (2026-12-23) — ĮGYVENDINTA (laukia vartotojo FL 2026 patikros)
 
-- `build.bat` žalias; `BimbierasTests.exe` **1978 / 0** (buvo 1921). Nauja `testModeTransitionGlide`: Matrix→Free glide'as (startas ≈ esama reikšmė, vidurys ~pusė, nusistovi ties paviršiumi), smoothing 0 = instant, Free→Matrix hold, knob/fader takeover mid-glide, note morph handoff, Auto ON glide'as + kamuoliuko laukimas + startas be delay kai jau ties taikiniu, Auto OFF hold, Auto ON Matrix = tik žymeklis. `testMatrixView` atnaujintas pagal naują Matrix→Free semantiką (glide'as + taikinio sutapimas su instant).
+- `build.bat` žalias; `BimbierasTests.exe` **1999 / 0** (buvo 1921). Nauja `testModeTransitionGlide`: Matrix→Free glide'as (startas ≈ esama reikšmė, vidurys ~pusė, nusistovi ties paviršiumi), smoothing 0 = instant, Free→Matrix hold, knob takeover mid-glide, note morph handoff, Auto ON glide'as, Auto OFF hold, Auto ON Matrix = tik žymeklis. `testMatrixView` atnaujintas pagal naują Matrix→Free semantiką.
 - `BimbierasPreview.exe` — visos 11 gestų patikrų `ok` (UI nepaliesta, naujų PNG nereikia).
-- **Nepaliesta:** serializacija (transient, `kStateVersion = 5`), #8 emisija, D3 freeze, standby fast path (glide'as = work, konvergavęs = standby), real-time macro/fader baseline.
-- **Liko vartotojui:** `install-admin.bat` (UAC) + FL 2026 patikra (checklist „Smoothing + režimų perjungimai (#7)"): Matrix→Free ir Auto ON su 500–3000 ms be šuolio, rankenėlės/faderis instant. Po patvirtinimo — issue #7 uždarymas.
+- **Nepaliesta:** serializacija (transient, `kStateVersion = 5`), #8 emisija, D3 freeze, standby fast path (glide'as = work, konvergavęs = standby).
+
+## #7 papildymas — A/B ↔ Free/Matrix takeover (2026-12-23, vartotojo scope extension)
+
+**Vartotojas po FL patikros:** „smooth perėjimas turėtų būti ir pereinant nuo free ar matrix prie morph A-B (ir atvirkščiai) — buvau tai minėjęs, bet agentas į planą neįtraukė". Issue #7 antraštė („switching between AB and Free/Matrix") tai ir apėmė; **rev 2 sprendimas 5 („A/B faderis griežtai real-time") per siaurai apibrėžė scope'ą ir tą dalį išmetė — vartotojas ją grąžina.**
+
+**Sprendimas (vartotojas, ask_user_question):**
+- **Faderis perėmimo metu glid'ina ir vejasi taikinį** (retarget, keep elapsed), o nusistovėjus tampa real-time. Simetriškai Free/Matrix perėmimui.
+- **Macro rankenėlės (knobs) visada instant** ir nutraukia glide'ą (sprendimas 5 knobbams nepaliestas).
+
+**Įgyvendinimas:**
+- **Drive šaltinio sekimas** `enum Drive { None, Surface, AB, Note, Knob }` + `drive_`. Centrinis rašytojas `writeMacros(target, src)`: kito šaltinio takeover → glide'as nuo esamų efektyvių reikšmių į taikinį per `smoothingMs`; vykstant glide'ui tas pats šaltinis **retarget'ina** (vejasi judantį faderį/žymeklį, laikas išlaikomas); steady-state tas pats šaltinis = instant. `applyFader` → `writeMacros(AB)`, `evaluateSurface` → `writeMacros(Surface)`.
+- **Unifikuota su #7 glide'u** — ball-hold pašalintas: Auto ON / view-switch glide'ą dabar irgi retarget'ina skrendantis kamuoliukas (`evaluateSurface`), todėl **kamuoliukas skrenda iškart be pauzės ir be šuolio pabaigoje** (anksčiau laukdavo). `startModeGlide` lieka view-switch/Auto-ON iniciacijai (fiksuotas startas nuo esamų reikšmių).
+- **Knobs** input bloke: `cancelModeGlide()` (snap) + `drive_ = Knob` + instant write. Faderis/scenos/žymeklio input'ai glide'o nesnap'ina — `writeMacros` perima. Note morph/recall: `drive_ = Note`, handoff be snap.
+- **Testai:** `testRealtimeMacroFaderRecall` perrašytas (faderis takeover glid'ina, po to real-time; knobs instant), `testModeTransitionGlide` fader/Auto-ON dalys atnaujintos, nauja `testAbSurfaceTakeover` (abi kryptys Surface↔AB + steady-state real-time). **1999 / 0.**
+- **Pastaba:** faderio reikšmė = crossfade pozicija (A=1, B=0 → macro = 1−t), ne macro reikšmė (testų spąstas).
+- **Liko vartotojui:** `install-admin.bat` (UAC) + FL 2026 patikra: Matrix→Free, Auto ON **ir A/B ↔ Free/Matrix** su 500–3000 ms be šuolio; knobs instant; faderis steady-state instant. Po patvirtinimo — issue #7 uždarymas.
 
 
 

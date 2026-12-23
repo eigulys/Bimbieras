@@ -74,6 +74,7 @@ void Engine::init(const State& s)
     morphTargetY_ = s.morphY;
     morphGlide_ = false;
     modeGlideActive_ = false;
+    drive_ = Drive::None;
     ballX_ = s.morphX;
     ballY_ = s.morphY;
     ballDirX_ = 1.f;
@@ -208,7 +209,6 @@ void Engine::requestFlush()
 
 void Engine::applyFader()
 {
-    cancelModeGlide();   // the fader is real-time: it owns the macros now (#7)
     const bool aOk = state_.aSlot >= 0 && state_.aSlot < kMaxSnapshots
                      && (state_.snapshotActive & (1u << state_.aSlot));
     const bool bOk = state_.bSlot >= 0 && state_.bSlot < kMaxSnapshots
@@ -218,9 +218,10 @@ void Engine::applyFader()
     const float t = state_.fader;
     const Snapshot& a = state_.snapshots[state_.aSlot];
     const Snapshot& b = state_.snapshots[state_.bSlot];
+    float target[kMaxMacros];
     for (int i = 0; i < kMaxMacros; ++i)
-        state_.macros[i] = a.values[i] + (b.values[i] - a.values[i]) * t;
-    internalMacroMask_.fetch_or(state_.macroActive, std::memory_order_acq_rel);
+        target[i] = a.values[i] + (b.values[i] - a.values[i]) * t;
+    writeMacros(target, Drive::AB);   // A/B takeover glides, steady state real-time (#7)
 }
 
 // R2-Q6: a scene is inactive only when its fader weight is 0. Loading an
@@ -265,8 +266,43 @@ bool Engine::surfaceValues(float x, float y, float out[kMaxMacros]) const
 
 void Engine::evaluateSurface()
 {
-    if (surfaceValues(state_.morphX, state_.morphY, state_.macros))
-        internalMacroMask_.fetch_or(state_.macroActive, std::memory_order_acq_rel);
+    float target[kMaxMacros];
+    if (surfaceValues(state_.morphX, state_.morphY, target))
+        writeMacros(target, Drive::Surface);
+}
+
+// Central macro writer (#7). A different drive source taking over glides from
+// the current effective values to its target over smoothingMs; while a glide
+// runs the owning source retargets it (chases a moving fader/cursor) and the
+// timing is kept, so steady-state control stays real-time once it settles.
+// The same source with no glide writes instantly. Knobs never use this path.
+void Engine::writeMacros(const float target[kMaxMacros], Drive src)
+{
+    const bool takeover = (drive_ != src);
+    drive_ = src;
+    if (modeGlideActive_) {
+        std::memcpy(modeGlideTo_, target, sizeof(modeGlideTo_));   // retarget, keep timing
+        return;
+    }
+    if (takeover && state_.settings.smoothingMs > 0.f) {
+        float maxDelta = 0.f;
+        for (int m = 0; m < kMaxMacros; ++m) {
+            const float d = std::fabs(target[m] - state_.macros[m]);
+            if (d > maxDelta)
+                maxDelta = d;
+        }
+        if (maxDelta >= kSmoothEps) {
+            noteMorphActive_ = false;
+            std::memcpy(modeGlideFrom_, state_.macros, sizeof(modeGlideFrom_));
+            std::memcpy(modeGlideTo_, target, sizeof(modeGlideTo_));
+            modeGlideElapsed_ = 0.f;
+            modeGlideDuration_ = state_.settings.smoothingMs;
+            modeGlideActive_ = true;
+            return;
+        }
+    }
+    std::memcpy(state_.macros, target, sizeof(state_.macros));
+    internalMacroMask_.fetch_or(state_.macroActive, std::memory_order_acq_rel);
 }
 
 // #7: mode transition (Matrix->Free view switch, Auto ON in Free). Glides the
@@ -279,6 +315,7 @@ void Engine::startModeGlide()
     float target[kMaxMacros];
     if (!surfaceValues(state_.morphX, state_.morphY, target))
         return;
+    drive_ = Drive::Surface;
     float maxDelta = 0.f;
     for (int m = 0; m < kMaxMacros; ++m) {
         const float d = std::fabs(target[m] - state_.macros[m]);
@@ -321,6 +358,7 @@ void Engine::startNoteMorph(int note, int vel)
         return;
     cancelMorphGlide();
     modeGlideActive_ = false;   // note morph hands over from the current values (#7)
+    drive_ = Drive::Note;
     if (state_.armedScene >= 0) {
         loadScene(state_.armedScene == 0, slot);
         state_.armedScene = -1;
@@ -418,6 +456,7 @@ void Engine::applyCommand(const Command& c)
             if (i >= 0 && i < kMaxSnapshots && (state_.snapshotActive & (1u << i))) {
                 cancelMorphGlide();
                 modeGlideActive_ = false;   // recall hands over from current values (#7)
+                drive_ = Drive::Note;
                 std::memcpy(noteMorphFrom_, state_.macros, sizeof(noteMorphFrom_));
                 noteMorphTarget_ = i;
                 noteMorphElapsed_ = 0.f;
@@ -726,6 +765,7 @@ void Engine::tick(float dt)
         noteOffMask_[1].store(0, std::memory_order_relaxed);
         morphGlide_ = false;
         modeGlideActive_ = false;
+        drive_ = Drive::None;
         morphTargetX_ = state_.morphX;
         morphTargetY_ = state_.morphY;
         ballX_ = state_.morphX;
@@ -754,11 +794,13 @@ void Engine::tick(float dt)
     const uint32_t mask = inputMask_.exchange(0, std::memory_order_acq_rel);
     if (mask != 0) {
         // A manual macro / fader / scene write takes over from the cursor
-        // glide and any mode transition: finish them instantly so the
-        // real-time value wins (#7).
-        if (mask & (lowMask<uint32_t>(kMaxMacros) | (1u << 10) | (1u << 13) | (1u << 14))) {
+        // glide (#7). Knobs are strictly real-time: they snap-cancel any macro
+        // glide. The fader/scene glide into A/B via writeMacros (no snap).
+        if (mask & (lowMask<uint32_t>(kMaxMacros) | (1u << 10) | (1u << 13) | (1u << 14)))
             cancelMorphGlide();
+        if (mask & lowMask<uint32_t>(kMaxMacros)) {
             cancelModeGlide();
+            drive_ = Drive::Knob;
         }
         for (int i = 0; i < kMaxMacros; ++i)
             if (mask & (1u << i))
@@ -772,7 +814,6 @@ void Engine::tick(float dt)
                 morphTargetX_ = clamp01(morphXInput_.load(std::memory_order_relaxed));
             if (mask & (1u << 12))
                 morphTargetY_ = clamp01(morphYInput_.load(std::memory_order_relaxed));
-            cancelModeGlide();   // direct cursor control wins over the transition (#7)
             if (state_.settings.autoMorphOn) {
                 // Manual cursor movement repositions the ball (D9) - no glide,
                 // the autonomous cursor continues from the dragged point.
@@ -852,9 +893,10 @@ void Engine::tick(float dt)
 
     // Autonomous X/Y cursor (D9). It keeps moving during a note morph but the
     // morph owns the macros until it finishes; in Matrix mode only the marker
-    // moves (macros are not morphed by the cursor, D5). During a mode glide
-    // the ball waits at the cursor so the transition lands without a jump (#7).
-    if (state_.settings.autoMorphOn && !modeGlideActive_) {
+    // moves (macros are not morphed by the cursor, D5). The ball keeps flying
+    // during a macro glide too: evaluateSurface retargets the glide, so the
+    // macros chase the moving surface and settle without a jump (#7).
+    if (state_.settings.autoMorphOn) {
         tickAutoBall(dt);
         morphTargetX_ = state_.morphX;
         morphTargetY_ = state_.morphY;

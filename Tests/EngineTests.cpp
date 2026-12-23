@@ -914,8 +914,9 @@ static void testSmoothing3s()
     CHECK(approx(s.settings.smoothingMs, 3000.f));
 }
 
-// Smoothing belongs to the X/Y cursor only: macro knobs, the A/B fader and
-// snapshot recall stay real-time and take over from a running glide.
+// Real-time baseline (#7): macro knobs and snapshot recall stay instant; the
+// A/B fader glides on takeover from another drive source, then is real-time
+// once settled. All of them take over from a running cursor glide.
 static void testRealtimeMacroFaderRecall()
 {
     Engine e;
@@ -937,10 +938,18 @@ static void testRealtimeMacroFaderRecall()
     e.readMirror(s, outs);
     CHECK(approx(outs[0], 0.75f));           // glide cancelled, value holds
 
-    e.setFaderInput(0.5f);                   // A=S0(1), B=S1(0)
+    e.setFaderInput(0.5f);                   // A=S0(1), B=S1(0) -> target 0.5
     e.tick(0.001f);
     e.readMirror(s, outs);
-    CHECK(approx(outs[0], 0.5f));            // fader real-time too
+    CHECK(outs[0] > 0.7f && outs[0] < 0.75f);   // A/B takeover glides from 0.75 (#7)
+    for (int i = 0; i < 3100; ++i)
+        e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(approx(outs[0], 0.5f, 1e-3f));        // settled at the fader target
+    e.setFaderInput(0.75f);                     // A=1, B=0 -> macro 1-0.75 = 0.25
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(approx(outs[0], 0.25f, 1e-3f));       // steady-state fader is real-time
 
     e.setMorphXInput(0.f);
     e.setMorphYInput(1.f);
@@ -1283,18 +1292,24 @@ static void testModeTransitionGlide()
     e.tick(0.001f);
     CHECK(approx(e.macroValue(0), 0.7f));           // cancelled: value holds
 
-    // fader takeover mid-glide: real-time too (A = S1 = all 1 at fader 0).
+    // fader takeover mid-glide: the glide retargets to A/B (A = S0 = 1 at
+    // fader 0) and chases it; the fader is real-time once settled.
     ms.morphView = 1;
     setSettings(e, ms);
     e.tick(0.001f);
     CHECK(e.pushCommand(c));
     e.tick(0.001f);
     ms.morphView = 0;
-    setSettings(e, ms);
+    setSettings(e, ms);                             // glide 0 -> centerVal starts
     e.tick(0.001f);
-    e.setFaderInput(0.f);
+    e.setFaderInput(0.f);                           // A/B takeover: retarget to 1
     e.tick(0.001f);
-    CHECK(approx(e.macroValue(0), 1.f));
+    CHECK(e.macroValue(0) < centerVal * 0.5f);      // still near 0, gliding up
+    for (int i = 0; i < 600; ++i) e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), 1.f, 1e-3f));     // landed on the fader target
+    e.setFaderInput(0.5f);                          // steady state: real-time
+    e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), 0.5f, 1e-3f));
 
     // note morph takes over from the current effective values (no snap).
     ms.morphView = 1;
@@ -1313,25 +1328,26 @@ static void testModeTransitionGlide()
     for (int i = 0; i < 150; ++i) e.tick(0.001f);
     CHECK(approx(e.macroValue(0), 1.f, 1e-3f));
 
-    // Auto ON in Free with macros off the surface: glide, and the ball waits
-    // at the cursor until the transition lands (no jump at the end).
+    // Auto ON in Free with macros off the surface: the macros glide to the
+    // moving surface while the ball flies immediately (retarget, no pause and
+    // no jump at the end).
     e.readMirror(s, outs);
     Settings as = s.settings;
     as.autoMorphOn = false;
     setSettings(e, as);
-    e.setMacroInput(0, 0.9f);
+    e.setMacroInput(0, 0.9f);                       // knob value off the surface
     e.tick(0.001f);
     as.autoMorphOn = true;
-    setSettings(e, as);
+    setSettings(e, as);                             // glide 0.9 -> surface(cursor)
     const float xAtOn = e.morphX();
     e.tick(0.001f);
-    CHECK(approx(e.morphX(), xAtOn, 1e-6f));        // ball waits for the glide
-    CHECK(e.macroValue(0) < 0.9f);                  // gliding towards the surface
-    for (int i = 0; i < 497; ++i) e.tick(0.001f);   // elapsed 499 ms: glide not yet done
-    CHECK(approx(e.macroValue(0), centerVal, 1e-3f));   // landed on the target
-    CHECK(approx(e.morphX(), xAtOn, 1e-6f));        // ball still at the cursor
-    for (int i = 0; i < 100; ++i) e.tick(0.001f);
-    CHECK(std::fabs(e.morphX() - xAtOn) > 1e-4f);   // now it flies
+    CHECK(std::fabs(e.morphX() - xAtOn) > 1e-6f);   // ball flies at once (no hold)
+    CHECK(e.macroValue(0) < 0.9f);                  // macros glide down to surface
+    for (int i = 0; i < 600; ++i) e.tick(0.001f);   // past smoothingMs: settled
+    const float settled = e.macroValue(0);
+    CHECK(settled < 0.85f && settled > 0.05f);      // chased down to the surface
+    for (int i = 0; i < 50; ++i) e.tick(0.001f);
+    CHECK(std::fabs(e.macroValue(0) - settled) > 1e-4f);   // real-time drive resumed
 
     // Auto ON while already at the surface target: no glide delay.
     as.autoMorphOn = false;
@@ -1361,6 +1377,48 @@ static void testModeTransitionGlide()
     for (int i = 0; i < 200; ++i) e.tick(0.001f);
     CHECK(approx(e.macroValue(0), mBefore));
     CHECK(std::fabs(e.morphX() - xBefore) > 1e-4f);   // the marker still moves
+}
+
+// #7 (user scope extension): switching drive between the A/B fader and the
+// Free/Matrix surface glides both ways from the current effective values;
+// steady-state control stays real-time once the transition settles.
+static void testAbSurfaceTakeover()
+{
+    Engine e;
+    e.init(makeDefaultState());
+    setupSquareSurface(e);              // S0 (top-left) = 1, others 0; row 0 -> A1
+    State s; float outs[kMaxOuts];
+    setSmoothing(e, 0.f);
+    e.setMorphXInput(0.25f);
+    e.setMorphYInput(0.75f);
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    const float centerVal = outs[0];    // surface drive established (instant)
+    CHECK(centerVal > 0.05f && centerVal < 0.95f);
+
+    // Surface -> A/B: the fader takeover glides from the surface value up to A.
+    setSmoothing(e, 500.f);
+    e.setFaderInput(0.f);               // A = S0 = 1, B = S1 = 0
+    e.tick(0.001f);
+    CHECK(e.macroValue(0) > centerVal && e.macroValue(0) < 1.f);   // gliding up
+    for (int i = 0; i < 600; ++i) e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), 1.f, 1e-3f));                    // settled at A
+
+    // A/B -> Surface: moving the cursor takes over and glides back down.
+    e.setMorphXInput(0.3f);
+    e.tick(0.001f);
+    CHECK(e.macroValue(0) < 1.f && e.macroValue(0) > 0.5f);        // gliding down
+    for (int i = 0; i < 700; ++i) e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(e.macroValue(0) < 0.9f);                                 // came down from 1
+    CHECK(approx(outs[0], e.macroValue(0), 1e-3f));                // tracks the surface
+
+    // steady-state surface drive is real-time again: a cursor jump lands fast.
+    setSmoothing(e, 0.f);
+    e.setMorphXInput(0.f);
+    e.setMorphYInput(1.f);              // S0 corner -> surface 1
+    e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), 1.f, 1e-3f));
 }
 
 // D5: matrix recall is instant (no MorphTime morph).
@@ -1928,6 +1986,7 @@ int main()
     testOutCount();
     testMatrixView();
     testModeTransitionGlide();
+    testAbSurfaceTakeover();
     testMatrixInstantRecall();
     testArmedScene();
     testAutoBall();
