@@ -666,6 +666,27 @@ E5 (tema + logo + 760×760 + aspect-snap) turėjo tris vietas, kur plano tekstas
 - Pasirinkto macro celės highlight'as padarytas **orange** (mockup rodo neutralią pilką); tai laisvas E5 akcento nuoseklumo sprendimas — jei E6 FL peržiūroje nepatiks, keičiama `MacroPanel::paint` (2 eilutės).
 - Visos senos žalios spalvos (`9fd66b`, `5a7a3a`, `d6f0b0`) ir seni panelių literalai (`3a3a3e`, `26262a`, `55555a`, `lightgrey`) išnaikinti visame `Source/UI`; liko tik `palette::ledOff()` = `0xff55555a`, kurį reikalauja planas.
 
+# ISSUE_PLAN vykdymas — #8 emisijos sutartis (2026-12-23)
+
+Šaltinis: GitHub issue #8 + `ISSUE_PLAN.md` rev 2 (pergrupetas #8: E1 channel-rack override = priimta FL riba, tikrasis plugino pusės bug'as = **nepageidaujamas šuolis prijungus/įjungus** + E1 likučiai). `build.bat` žalias; `BimbierasTests.exe` **1865 patikros / 0 klaidų** (buvo 1814; nauja `testEmissionContract` + sustiprinti `testFreezeSemantics`/`testOut60`/`testOutCount` asertai); UI nepaliestas → preview PNG nereikalingi.
+
+## R13 — du elgsenos sprendimai (vartotojas, 2026-12-23)
+
+❓ **R13-Q1** — Out'as, kurį **jau** maitina aktyvi eilutė (FL žino jo reikšmę), gauna **antrą** šaltinį (dar vieną eilutę/macro). Siųsti iškart ar tylėti iki pirmo judesio?
+**Atsakymas:** **siųsti iškart** — out'as jau yra plugino valdomas, jo sumos pokytis = įprastas realus pokytis; nutildžius eilutė atrodytų „mira" (LED dega, taikinys nejuda). Tyli sėkla lieka tik **pirmam** maitinimui (irišimas/įjungimas) ir įjungimui **po freeze**.
+
+❓ **R13-Q2** — `BIMBIERAS_DEBUG_LOG` / `BIM_LOG` (~10 iškvietimų bridge'e): trinti kartu su REASSERT ar palikti?
+**Atsakymas:** **palikti** — #8 reikalauja ištrinti tik persiuntimo kilpą; DEBUG_LOG default = 0 (nulinės išlaidos) ir lieka naudingas būsimam hostų elgesio tyrimui.
+
+## #8 rezultatas (2026-12-23) — ĮGYVENDINTA
+
+- **Engine:** `Capacity.h` + `kOutNoBaseline = -1` (galiojančios SDK reikšmės — `0..kOutScale`, todėl sentinel'as nesugeina); `Engine::resetOutBaselines()` (baseline'ai + changed kaukės valymas) iš `init()` ir iš `.flp` `pendingFull_` perėmimo; `recompute()` — neaktyvaus outo ir freeze šakos taip pat grąžina sentinel'ą, maitinamas outas: **be baseline'o → perima reikšmę tyliai, su baseline'u → siunčia tik skirtumą**. Anksčiau `init()` dėjo `lastSent_[i] = -1` su komentaru „force a first send", todėl **pirmas įjungimas** iškart siuntė absoliučią reikšmę — tai ir buvo issue šuolis.
+- **Kas nepasikeitė:** `outVals_`/mirror visada atnaujinami (GUI rodo variklio reikšmę), D3 freeze reikšmių semantika, real-time macro/fader/žymeklio/notų keliai, `firstTick_`, `internalMacroMask_`, serializacija (**`kStateVersion = 4` — #8 grynai transientinis, v5 bump'as lieka #4**). Standby kelias nepaliestas (siuntimų **mažiau**, `tick()` early-return tas pats).
+- **Bridge:** ištrintas `#if BIMBIERAS_REASSERT` 250 ms persiuntimo blokas, `reassertTimer_` ir toggle'as; `BIMBIERAS_DEBUG_LOG`/`BIM_LOG` palikti; `FHD_KillIntCtrl` (`RemoveOut`/`SetOutCount`) lieka — tai legityvus FL link'ų valymas, ne E1 likutis.
+- **Kodėl tikras offset neįmanomas (dokumentuota riba):** FL SDK neturi taikinio parametro reikšmės užklausos API, o `OnControllerChanged(HostTag, Index, Value)` perduoda **absoliučią** 0…2³⁰ reikšmę. Vadinasi „poslinkis nuo esamos reikšmės" įgyvendinamas tik FL pusėje (link'o diapazonas / kreivės forma); pirmas judesys po prijungimo vis tiek atneša absoliučią reikšmę.
+- **Sąmoningas nuokrypis nuo SDK pavyzdžių:** `InternalController_VC`/ModulatorX kas tick siunčia ir `0` neaktyviems outams (`SDK-RESEARCH.md` 1 skyrius) — Bimbieras nesiunčia nieko nei neaktyviam, nei ką tik įgytam maitinimui.
+- **Laukia vartotojo FL 2026 patikros** (`README.md` checklist „LED + freeze (E2) + emisija (#8)"): prijungus makro prie jau sukonfigūruoto parametro taikinys **nejuda** tol, kol macro nejuda; antras šaltinis į aktyvų out'ą sujuda iškart; `.flp` įkėlimas po pilno FL uždarymo taikinių neperkėlia; standby ~0 % CPU. Issue **#8 lieka atidarytas** iki to patvirtinimo (kaip #9).
+
 
 
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 namespace bimbieras {
 
 // Compile-time capacities (GRILLING.md Q3/R2-Q2/R4-Q1). Fixed so the audio
@@ -24,6 +26,10 @@ constexpr int kNumParams = 15;        // 10 macro + Morph X/Y + AB Fader + Scene
 
 // Matches FL SDK FromMIDI_Max (1 << 30); engine stays SDK-free.
 constexpr int kOutScale = 1 << 30;
+
+// Emission baseline meaning "FL was never told anything about this out": the
+// next computed value is adopted silently instead of jumping the target (#8).
+constexpr intptr_t kOutNoBaseline = -1;
 
 constexpr int kCommandRingSize = 512; // power of two
 constexpr int kVoiceSlots      = 128;

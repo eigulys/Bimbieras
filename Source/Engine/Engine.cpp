@@ -55,13 +55,21 @@ State makeDefaultState()
     return s;
 }
 
+// A fresh baseline never emits: FL keeps whatever the target already holds and
+// only the next real change moves it (#8 - assigning must not jump the knob).
+void Engine::resetOutBaselines()
+{
+    for (int i = 0; i < kMaxOuts; ++i)
+        lastSent_[i] = kOutNoBaseline;
+    outChangedMask_.store(0, std::memory_order_relaxed);
+}
+
 void Engine::init(const State& s)
 {
     state_ = s;
-    for (int i = 0; i < kMaxOuts; ++i) {
+    for (int i = 0; i < kMaxOuts; ++i)
         outVals_[i] = 0.f;
-        lastSent_[i] = -1;   // force a first send
-    }
+    resetOutBaselines();
     morphTargetX_ = s.morphX;
     morphTargetY_ = s.morphY;
     morphGlide_ = false;
@@ -74,7 +82,6 @@ void Engine::init(const State& s)
     noteMorphActive_ = false;
     noteStackSize_ = 0;
     surface_.rebuild(state_);
-    outChangedMask_.store(0, std::memory_order_relaxed);
     internalMacroMask_.store(0, std::memory_order_relaxed);
     inputMask_.store(0, std::memory_order_relaxed);
     for (int i = 0; i < kNoteRingSize; ++i)
@@ -584,16 +591,25 @@ void Engine::recompute()
 
     // Outs follow the macros instantly: smoothing lives in the X/Y cursor
     // glide (tick), never here, so macro knobs and the A/B fader are real-time.
+    // Emission (#8): only a change from the last value handed to FL is sent.
+    // An out that just gained feed (init, .flp load, row/macro/out enable or a
+    // re-enable after a freeze) adopts its value silently, so assigning a
+    // macro never moves a tuned target.
     for (int i = 0; i < kMaxOuts; ++i) {
         if ((state_.outActive & (1ull << i)) == 0) {
             outVals_[i] = 0.f;
+            lastSent_[i] = kOutNoBaseline;   // re-activating this out must not jump (#8)
             continue;
         }
-        if (!hasFeed[i])
-            continue;   // D3 freeze: last value holds, nothing is re-sent
+        if (!hasFeed[i]) {
+            lastSent_[i] = kOutNoBaseline;   // D3 freeze; re-feed seeds silently (#8)
+            continue;   // last value holds, nothing is re-sent
+        }
         outVals_[i] = clamp01(raw[i]);
         const intptr_t sdk = static_cast<intptr_t>(outVals_[i] * static_cast<float>(kOutScale));
-        if (sdk != lastSent_[i]) {
+        if (lastSent_[i] == kOutNoBaseline)
+            lastSent_[i] = sdk;   // fresh feed: baseline only, no host event (#8)
+        else if (sdk != lastSent_[i]) {
             lastSent_[i] = sdk;
             outChangedMask_.fetch_or(1ull << i, std::memory_order_acq_rel);
         }
@@ -632,6 +648,7 @@ void Engine::tick(float dt)
 
     if (pendingFull_.ready.exchange(false, std::memory_order_acq_rel)) {
         state_ = pendingFull_.s;
+        resetOutBaselines();   // a restored .flp never moves FL either (#8)
         firstTick_ = true;
         noteMorphActive_ = false;
         noteStackSize_ = 0;

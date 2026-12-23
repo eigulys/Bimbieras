@@ -330,26 +330,15 @@ void _stdcall BimbierasPlugin::NewTick()
 
     uint64_t changed = engine_.takeOutChangedMask();
     while (changed != 0) {
+        // The mask is the only emission path (#8): it is set for outs whose
+        // value changed from the last emitted one, never when a feed is
+        // (re)acquired. Value comes from outVals_, not from the baseline.
         const int i = lowestBit64(changed);
         const intptr_t v = engine_.outSdkValue(i);
         BIM_LOG("NewTick send out=%d raw=%lld val=%.4f\n",
                 i, (long long)v, rawToFloat(static_cast<int>(v)));
         PlugHost->OnControllerChanged(HostTag, i, v);
     }
-
-#if BIMBIERAS_REASSERT
-    // D12 candidate fix: FL's global link manager can orphan a channel-rack
-    // link after a manual target tweak; periodic re-assert revives it.
-    reassertTimer_ += dt;
-    if (reassertTimer_ >= 0.25f) {
-        reassertTimer_ = 0.f;
-        const uint64_t active = engine_.outMask();
-        for (int i = 0; i < kMaxOuts; ++i) {
-            if (active & (1ull << i))
-                PlugHost->OnControllerChanged(HostTag, i, engine_.outSdkValue(i));
-        }
-    }
-#endif
 
     for (int i = 0; i < kMaxMacros; ++i)
         paramMirror_[i].store(engine_.macroValue(i), std::memory_order_relaxed);

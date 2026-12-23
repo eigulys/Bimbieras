@@ -17,6 +17,8 @@ namespace bimbieras {
 //   - pushCommand/requestFullState are GUI-thread only (single producer).
 //   - readMirror is GUI-thread safe (seqlock).
 //   - outValue/take*Mask/macroValue are mixing-thread only, after tick().
+//   - lastSent_ (emission baselines, #8) is mixing-thread only: written by
+//     recompute()/resetOutBaselines(), read by the NewTick send path.
 class Engine {
 public:
     void init(const State& s);
@@ -58,6 +60,7 @@ private:
     void evaluateSurface();
     void cancelMorphGlide();
     void recompute();
+    void resetOutBaselines();
     void publishMirror();
 
     // Note stack (D4) + per-note morph start. Mixing thread only.
@@ -68,6 +71,8 @@ private:
 
     State state_;
     float outVals_[kMaxOuts] = {};
+    // Last SDK value handed to FL, or kOutNoBaseline when the out has no
+    // baseline yet (never fed / frozen / inactive) - emit only on real changes (#8).
     intptr_t lastSent_[kMaxOuts] = {};
     bool  firstTick_ = true;
     bool  mirrorDirty_ = true;

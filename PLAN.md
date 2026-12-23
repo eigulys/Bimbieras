@@ -24,7 +24,7 @@
 
 - **D1 Tema**: nauja FL stiliaus tema pagal mockup — metalinės knob'ai (radial gradient + tick'ai aplinkui + orange lankas/rodyklė), orange akcentas `#f58223`, FL stiliaus pilkos panelės. Apytikslė ištikimybė mockup'ui, ne pixel-perfect. Viršutinė „Smoothing (ms)" **slider lieka** (kaip mockup).
 - **D2 Assignments**: fiksuotos **12 eilučių** kiekvienam macro, visada rodomos; **nėra „+" ir nėra „x"**. Eilutės LED = aktyvatorius/deaktyvatorius (A# ir kreivė išsaugomi, signalas nesiunčiamas). Eilutė k iš anksto priskirta **A(k+1)** (A1…A12). Starte **visos eilutės neaktyvios**. Macro LED: starte aktyvūs **M1 ir M2**; macro deaktyvacija **išsaugo** priskyrimus ir FL link'us (jokio `FHD_KillIntCtrl`).
-- **D3 Mute = freeze**: deaktyvuota eilutė/macro nesiunčia signalo; Out, kurį maitina tik deaktyvuotos eilutės, **laiko paskutinę reikšmę** (nenukrenta į 0). Įjungus — taikoma esama skaičiuojama reikšmė.
+- **D3 Mute = freeze**: deaktyvuota eilutė/macro nesiunčia signalo; Out, kurį maitina tik deaktyvuotos eilutės, **laiko paskutinę reikšmę** (nenukrenta į 0). Įjungus — taikoma esama skaičiuojama reikšmė. **#8 pataisymas (2026-12-23):** įjungus reikšmė taikoma **tyliai** (emisijos baseline sėkla) — FL taikinys nejuda, kol neįvyksta tikras pokytis; siunčiama tik out'ui, turinčiam baseline'ą, pasikeitus (pvz. antras šaltinis arba kreivės redagavimas).
 - **D4 Note stack („last active note")**: note-on stumia natą į steką ir morphina į jos snapshotą su tos natos laiku (velocity->time ON: 10 ms@127…1000 ms@1; OFF: `MorphTime`). Note-off pašalina natą; jei liko natų — morph į **naujausią likusią** su jos laiku; jei neliko — laikoma esama pozicija. Chord = naujausia nata viršuje.
 - **D5 Matrix**: langelis = **instant** recall (be MorphTime); morph žymeklis **paslėptas**; Free↔Matrix perjungimas **niekada nekeičia macro reikšmių**; `Morph X/Y` automatizacija Matrix režime saugoma, bet netaikoma; notų morph Matrix režime irgi instant; A/B faderis ir Load A/B veikia realiu laiku abiejuose režimuose.
 - **D6 Serializacija v4**: `min/max` **pašalinami** iš `Assignment` ir engine (kreivė apibrėžia visą diapazoną; invertavimas per galinius taškus). v1–v3 failai → **default būsena** (be migracijos, be crash).
@@ -55,7 +55,7 @@
 Faktai: mūsų kode nėra kelio, kuris nutrauktų link'ą pajudinus target (`FHD_KillIntCtrl` tik `SetOutCount`/`RemoveOut`); Patcher'yje tas pats `OnControllerChanged` srautas veikia → problema FL globalaus link managerio pusėje.
 
 1. `Source/Bridge/BimbierasPlugin.h/.cpp`: pridėk **debug-only** logą (`#define BIMBIERAS_DEBUG_LOG 0`, default OFF): `NewTick` out siuntimai (index, value), `Dispatcher` ID, `uiCommand` tipai, `TriggerVoice/Voice_Release/Voice_Kill`. Rašyk per CRT `fprintf` į `%TEMP%\bimbieras_log.txt` (debug tikslais; jokių juce::File audio gijoje).
-2. Pridėk eksperimentinį toggle `#define BIMBIERAS_REASSERT 0`: kai 1 — `NewTick` kas **250 ms** persiunčia `OnControllerChanged` visiems aktyviems Out'ams nepriklausomai nuo pokyčio (kaina: ≤60 eventų/250 ms — nykstama).
+2. Pridėk eksperimentinį toggle `#define BIMBIERAS_REASSERT 0`: kai 1 — `NewTick` kas **250 ms** persiunčia `OnControllerChanged` visiems aktyviems Out'ams nepriklausomai nuo pokyčio (kaina: ≤60 eventų/250 ms — nykstama). **(Pašalintas 2026-12-23 vykdant #8 — žr. E1 rezultato pabaigą. `BIMBIERAS_DEBUG_LOG` lieka.)**
 3. Build + testai žali; deploy per vartotoją (`install-admin.bat`).
 4. Vartotojo FL eksperimentai (checklist E6): (a) channel rack link → macro juda → target juda; (b) rankinis target tweak → macro juda → target nebejuda (baseline); (c) su `REASSERT=1` pakartok (b) — jei target vėl seka, fix = palikti reassert nuolat ON (įjunk be define, kaip nuolatinę elgseną); (d) jei ne — po praradimo pabandyk link dialog „Reset" (be reload) ir užfiksuok rezultatą; (e) Patcher kontrolė.
 5. Rezultatas: arba reassert fix (žingsnis 3c), arba `README.md` + `HANDOFF.md` pastaba „FL channel rack global link override — naudok Patcher arba neliesk pririštų knob'ų" (D12 fallback).
@@ -69,6 +69,8 @@ Faktai: mūsų kode nėra kelio, kuris nutrauktų link'ą pajudinus target (`FHD
 - **Patcher:** tas pats build'as veikia — pajudinus target knob'ą, reassert per ≤250 ms grąžina jį į macro poziciją (be reassert'ui tai irgi įvykduotų kitą macro judesį).
 
 Išvada: siuntimo kelias kode tvarkingas (įrodo Patcher), problema — FL channel rack link manageriaus vidinė „manual override" būsena. SDK neturi jokios API link'ui perarmuoti (tik `FHD_KillIntCtrl`), todėl fix'o plugin'e nėra. **Sprendimas:** `BIMBIERAS_REASSERT`/`BIMBIERAS_DEBUG_LOG` grąžinti į `0` (kodas lieka diagnostikai), D12 riba dokumentuojama `README.md` + `HANDOFF.md` (workaround: Patcher, arba nejudinti pririšto knob'o, arba per-Apply link'e).
+
+**#8 (2026-12-23):** eksperimentinis `BIMBIERAS_REASSERT` kodas (**250 ms** persiuntimo kilpa + `reassertTimer_` + toggle) **ištrintas** — jis niekada nebuvo įjungtas (toggle = 0), o E1 išvada (FL riba) nuo to nepasikeičia; paliktas tik `BIMBIERAS_DEBUG_LOG`/`BIM_LOG` (default 0). Vietoj periodinio persiuntimo įvesta **emisijos sutartis**: `OnControllerChanged` tik iš realaus outo pokyčio, įjungimas/`.flp` load = tyli baseline sėkla (`README.md` „Emisijos taisyklė (#8)“, `GRILLING.md` #8 rezultatas).
 
 ## E2 — Engine + serializacija v4 (branduolio semantika)
 
@@ -90,7 +92,7 @@ Failai: `Source/Engine/Capacity.h`, `StateTypes.h`, `Engine.h/.cpp`, `Source/Sta
    - `SetSnapshotPos`/`AddSnapshot`/`RemoveSnapshot`: `surface_.rebuild` lieka, bet `evaluateSurface()` tik kai `settings.morphView == 0`.
    - `RecallSnapshot`: `noteMorphDuration_ = (morphView==1) ? 0 : morphTimeMs`; jei 0 — instant memcpy macro + `internalMacroMask_`, `noteMorphActive_=false`.
    - `SetCurvePoints`: `tmp[0] = {0.f, clamp01(c.pts[0].y)}; tmp[n-1] = {1.f, clamp01(c.pts[n-1].y)};` (D7); interior sort/dedupe kaip dabar.
-4. **Engine.cpp `recompute`** (D2/D3): skip `!macroActive` macro ir `!a.active` eilutes; skaičiuok `bool hasFeed[kMaxOuts]`; aktyviam Out: jei `hasFeed` → update + send kaip dabar; **jei ne → laikyk `outVals_[i]`/`lastSent_[i]` (freeze, nesiųsk)**. Neaktyvūs Out → 0 kaip dabar.
+4. **Engine.cpp `recompute`** (D2/D3): skip `!macroActive` macro ir `!a.active` eilutes; skaičiuok `bool hasFeed[kMaxOuts]`; aktyviam Out: jei `hasFeed` → update + send kaip dabar; **jei ne → laikyk `outVals_[i]`/`lastSent_[i]` (freeze, nesiųsk)**. Neaktyvūs Out → 0 kaip dabar. (**#8:** naujai atsiradęs maitinimas = `lastSent_[i] = kOutNoBaseline` sėkla be siuntimo — send tik iš pokyčio nuo baseline'o.)
 5. **Note stack** (D4): `Engine.h`: `struct NoteEntry { int note; int vel; }; NoteEntry noteStack_[128]; int noteStackSize_ = 0; std::atomic<uint64_t> noteOffMask_[2];`.
    - `triggerNote(note, vel)`: push (cap 128 — drop oldest), tada `startNoteMorph(note, vel)`.
    - Naujas `releaseNote(int note)`: `noteOffMask_[note/64].fetch_or(1ull<<(note%64))`.

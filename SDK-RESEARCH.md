@@ -138,6 +138,8 @@ ModulatorX konversija (`Source/ModulatorXPlugin.h`) [patvirtinta kode]:
 ```
 Ir `NewTick()` kiekvienam instancui: `PlugHost->OnControllerChanged (HostTag, i, toSDKValue (value));` (neaktyviems — `OnControllerChanged (HostTag, i, 0)`).
 
+**Mūsų praktika skiriasi (sąmoninga, #8):** Bimbieras neaktyviam ar frozen out'ui reikšmės nesiunčia visai, o out'ui **pirmą kartą įgyjant maitinimą** reikšmė perima tyliai kaip baseline'ą (`kOutNoBaseline`) — `OnControllerChanged` keliamas tik iš realaus outo reikšmės pokyčio. Taikinys todėl nejuda nuo paties įjungimo/priskyrimo (SDK neturi taikinio reikšmės užklausos, tad tikras poslinkis „nuo esamos" neįmanomas).
+
 **Legacy prieštaravimas (svarbu žinoti):** senasis `InternalController_VC` pavyzdys siunčia `0..65536` (`Form->m_ControlSlider.SetRange(0, 65536);` ir `PlugHost->OnControllerChanged(HostTag, ThisIndex, ThisValue);` su komentaru „convert the value from its own range to 0..65536"), o tonikasoft/fpsdk `src/host.rs` naudoja `u16`:
 ```rust
 pub fn on_controller(&mut self, tag: plugin::Tag, index: usize, value: u16) {

@@ -594,7 +594,7 @@ Pastabos:
    - Snapshot recall: last-note-wins (arba chord logika) čia; `DefPoly=0`, FL valdo voice'us.
 2. **`Voice_Release(Handle)`** — note-off; **`Voice_Kill(Handle)`** — atlaisvinti. „Bimbieras" morph'ui note-off gali būti nereikšmingas (morph tęsiasi pagal MorphTime), bet voice'us reikia tvarkingai naikinti.
 3. **`Gen_Render(DestBuffer, Length)`** — `Length = 0;` (tyla).
-4. **`NewTick()`** (mixing thread, prieš mixed tick'ą) — `PlugHost->OnControllerChanged(HostTag, i, value)` pasikeitusiems išėjimams, `value` ∈ `0..FromMIDI_Max` (30-bit). Morph interpoliacija čia (laiko skyra = tick, `FPD_SetSamplesPerTick`/`FPE_Tempo`).
+4. **`NewTick()`** (mixing thread, prieš mixed tick'ą) — `PlugHost->OnControllerChanged(HostTag, i, value)` pasikeitusiems išėjimams, `value` ∈ `0..FromMIDI_Max` (30-bit). Morph interpoliacija čia (laiko skyra = tick, `FPD_SetSamplesPerTick`/`FPE_Tempo`). **Emisijos baseline'as (#8):** pirmą kartą atsiradusį maitinimą priimk kaip baseline'ą **neišsiųsdamas** (`lastSent_[i] = kOutNoBaseline`) — kad įjungimas/priskyrimas/`.flp` įkėlimas nekeltų taikinio šuolio; SDK neturi taikinio reikšmės užklausos, todėl „offset nuo esamos" alternatyvos nėra.
 5. **`ProcessParam`** — filtruoti `REC_InternalCtrl` (feedback); `REC_FromMIDI` reikšmės 30-bit; `PI_Float` parametrams bit-cast (`SDK-RESEARCH.md` 5 skyrius).
 6. **`GetName(FPN_OutCtrl, Index, …)`** — išėjimų pavadinimai; tuščias string = FL ignoruoja slotą.
 7. **`MIDIIn` + `FHD_WantMIDIInput`** — **ne pagrindinis kelias generatoriui**; palikti kaip empirinį papildymą (CC/pitch bend ar live MIDI, jei voice sistema jų neatneša). Ar veikia generatoriams ir su `FPF_NoProcess` — [neišsiaiškinta].

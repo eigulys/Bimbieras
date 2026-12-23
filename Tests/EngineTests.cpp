@@ -55,6 +55,10 @@ static void setMacroActive(Engine& e, int m, bool on)
     e.tick(0.001f);
 }
 
+// takeOutChangedMask() consumes: drain it before the step under test, or an
+// earlier emission makes a "nothing was sent" assertion pass on its own.
+static void drainMask(Engine& e) { e.takeOutChangedMask(); }
+
 static void setSettings(Engine& e, const Settings& s)
 {
     Command c = cmd(CmdType::SetSettings);
@@ -151,6 +155,7 @@ static void testFreezeSemantics()
     e.init(makeDefaultState());
     setSmoothing(e, 0.f);
     bindRow(e, 0, 0, 3);
+    CHECK(e.takeOutChangedMask() == 0);   // #8: switching a row on never emits
 
     e.setMacroInput(0, 0.6f);
     e.tick(0.001f);
@@ -174,16 +179,139 @@ static void testFreezeSemantics()
     CHECK(approx(outs[3], 0.2f));
 
     // Switching the first row back on applies the current computed value.
+    drainMask(e);
     bindRow(e, 0, 0, 3, true);
     e.tick(0.001f);
     e.readMirror(s, outs);
     CHECK(approx(outs[3], 0.3f));   // 0.1 + 0.2
+    // The out never lost feed (row 2 of macro 1 holds it), so this is a second
+    // source on a live out: the sum changed and #8 sends it. The silent case is
+    // a re-feed after a freeze - see testEmissionContract.
+    CHECK((e.takeOutChangedMask() & (1ull << 3)) != 0);
 
     // A macro switched off freezes its outs too (D2 + D3).
     setMacroActive(e, 1, false);
     e.tick(0.001f);
     e.readMirror(s, outs);
     CHECK(approx(outs[3], 0.1f));   // only macro 0 feeds now
+    // The out had a live baseline and its sum changed: emitted (#8 decision).
+    CHECK((e.takeOutChangedMask() & (1ull << 3)) != 0);
+}
+
+// #8: FL is told about an out only when its value changes from the last value
+// handed to the host. Assigning/enabling a row, macro or out, freezing and a
+// restored .flp adopt the computed value silently, so a tuned target never
+// jumps; the real-time inputs (macro knobs) keep emitting every change.
+static void testEmissionContract()
+{
+    Engine e;
+    e.init(makeDefaultState());
+    setSmoothing(e, 0.f);
+    State s; float outs[kMaxOuts];
+
+    // init + first tick: nothing fed, nothing sent
+    e.tick(0.001f);
+    CHECK(e.takeOutChangedMask() == 0);
+
+    // macro parked at 0.6 BEFORE the row is switched on
+    e.setMacroInput(0, 0.6f);
+    e.tick(0.001f);
+    CHECK(e.takeOutChangedMask() == 0);   // no out has feed yet
+
+    bindRow(e, 0, 0, 3);                  // A4 gains its first feed
+    e.readMirror(s, outs);
+    CHECK(approx(outs[3], 0.6f));         // the engine applies the value...
+    CHECK(e.takeOutChangedMask() == 0);   // ... and FL is not told (the #8 bug)
+
+    // a macro move after the baseline is a real change: sent as an SDK value
+    e.setMacroInput(0, 0.7f);
+    e.tick(0.001f);
+    CHECK((e.takeOutChangedMask() & (1ull << 3)) != 0);
+    CHECK(e.outSdkValue(3) == static_cast<intptr_t>(0.7f * kOutScale));
+
+    // re-applying the same value never emits
+    e.setMacroInput(0, 0.7f);
+    e.tick(0.001f);
+    e.tick(0.001f);
+    CHECK(e.takeOutChangedMask() == 0);
+
+    // freeze: the row LED off holds the value and sends nothing
+    bindRow(e, 0, 0, 3, false);
+    e.setMacroInput(0, 0.2f);
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(approx(outs[3], 0.7f));         // frozen on the last value
+    CHECK(e.takeOutChangedMask() == 0);
+
+    // re-enabling adopts 0.2 silently: FL keeps the position it was left at
+    bindRow(e, 0, 0, 3, true);
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(approx(outs[3], 0.2f));
+    CHECK(e.takeOutChangedMask() == 0);
+
+    // a second source on a live out: enabling adds nothing (0 + 0.2) so it stays
+    // silent, but moving that macro changes the sum and is emitted
+    bindRow(e, 1, 5, 3);
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(approx(outs[3], 0.2f));
+    CHECK(e.takeOutChangedMask() == 0);
+    e.setMacroInput(1, 0.3f);
+    e.tick(0.001f);
+    CHECK((e.takeOutChangedMask() & (1ull << 3)) != 0);
+
+    // removing that source changes the sum the same way: emitted
+    setMacroActive(e, 1, false);
+    e.tick(0.001f);
+    CHECK((e.takeOutChangedMask() & (1ull << 3)) != 0);
+
+    // a macro that owned the out alone freezes it and re-arms silently (D2 + #8)
+    setMacroActive(e, 0, false);
+    e.tick(0.001f);
+    CHECK(e.takeOutChangedMask() == 0);
+    setMacroActive(e, 0, true);
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(approx(outs[3], 0.2f));
+    CHECK(e.takeOutChangedMask() == 0);
+
+    // switching a new out on around a live row: silent baseline, then emitted
+    bindRow(e, 0, 7, 20);                  // A21 still inactive -> no feed
+    e.tick(0.001f);
+    CHECK(e.takeOutChangedMask() == 0);
+    Command a = cmd(CmdType::AddOut);
+    a.a = 20;
+    CHECK(e.pushCommand(a));
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK((s.outActive & (1ull << 20)) != 0);
+    CHECK(approx(outs[20], 0.2f));
+    CHECK(e.takeOutChangedMask() == 0);    // #8: activating an out never emits
+    e.setMacroInput(0, 0.45f);
+    e.tick(0.001f);
+    CHECK((e.takeOutChangedMask() & ((1ull << 3) | (1ull << 20)))
+          == ((1ull << 3) | (1ull << 20)));   // both live outs follow
+
+    // a restored .flp adopts its values silently; the next change moves FL
+    e.readMirror(s, outs);
+    State loaded = s;
+    loaded.macros[0] = 0.9f;
+    e.requestFullState(loaded);
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(approx(outs[3], 0.9f));
+    CHECK(approx(outs[20], 0.9f));
+    CHECK(e.takeOutChangedMask() == 0);    // #8: reload never jumps the target
+    e.setMacroInput(0, 0.85f);
+    e.tick(0.001f);
+    CHECK((e.takeOutChangedMask() & ((1ull << 3) | (1ull << 20)))
+          == ((1ull << 3) | (1ull << 20)));
+
+    // converged: standby sends nothing
+    for (int i = 0; i < 5; ++i)
+        e.tick(0.001f);
+    CHECK(e.takeOutChangedMask() == 0);
 }
 
 static void testCurves()
@@ -818,6 +946,7 @@ static void testOut60()
     c.a = 59;
     CHECK(e.pushCommand(c));
     bindRow(e, 0, 11, 59);   // last row -> A60
+    CHECK(e.takeOutChangedMask() == 0);   // #8: revealing an out never emits
     e.setMacroInput(0, 0.7f);
     e.tick(0.001f);
     State s; float outs[kMaxOuts];
@@ -835,6 +964,7 @@ static void testOut60()
     CHECK((s.outActive & (1ull << 59)) == 0);
     CHECK(!s.assigns[0][11].active);
     CHECK(s.assigns[0][11].out == 0);
+    CHECK(e.takeOutChangedMask() == 0);   // no 0-send on removal (links killed instead)
 }
 
 // Sequential point count: SetOutCount activates A1..N, shrinking orphans rows.
@@ -864,6 +994,8 @@ static void testOutCount()
     c.pts[1] = { 1.f, 0.6f };
     CHECK(e.pushCommand(c));
     e.tick(0.001f);
+    // #8: editing the mapping of a live out is a real value change -> emitted.
+    CHECK((e.takeOutChangedMask() & (1ull << 4)) != 0);
     c = cmd(CmdType::SetOutCount);
     c.a = 8;
     CHECK(e.pushCommand(c));
@@ -873,6 +1005,7 @@ static void testOutCount()
     CHECK(s.assigns[0][3].active);
     CHECK(s.assigns[0][3].out == 4);
     CHECK(s.assigns[0][3].pointCount == 2);
+    CHECK(e.takeOutChangedMask() == 0);   // #8: shrinking away outs sends no 0
 
     // growing again does not restore orphaned rows
     c = cmd(CmdType::SetOutCount);
@@ -882,6 +1015,7 @@ static void testOutCount()
     e.readMirror(s, outs);
     CHECK(s.outActive == lowMask<uint64_t>(12));
     CHECK(!s.assigns[0][10].active);
+    CHECK(e.takeOutChangedMask() == 0);   // #8: re-activating silent outs stays quiet
 
     // clamp above max
     c = cmd(CmdType::SetOutCount);
@@ -1406,6 +1540,7 @@ int main()
     testMappingSumClamp();
     testInvertedCurve();
     testFreezeSemantics();
+    testEmissionContract();
     testCurves();
     testSnapshots();
     testFader();
