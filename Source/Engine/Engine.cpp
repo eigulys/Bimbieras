@@ -484,8 +484,7 @@ void Engine::applyCommand(const Command& c)
                 tmp[i].x = clamp01(c.pts[i].x);
                 tmp[i].y = clamp01(c.pts[i].y);
             }
-            tmp[0].x = 0.f;                // X fixed, Y free (D7)
-            tmp[n - 1].x = 1.f;
+            normalizeCurvePoints(tmp, n);   // X exactly 0 / 1, interior off the boundary (D7/#5)
             for (int i = 2; i < n - 1; ++i) {   // sort interior by x
                 CurvePoint p = tmp[i];
                 int j = i - 1;

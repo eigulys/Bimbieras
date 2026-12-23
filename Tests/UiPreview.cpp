@@ -112,6 +112,23 @@ static void driveCurve(BimbierasPlugin& plugin)
     plugin.NewTick();
 }
 
+// #5: a breakpoint pushed onto the boundary must come back held one visible
+// segment away from it, with the endpoint squares welded to exactly 0 / 1 -
+// proof that the editor can no longer show a "fake endpoint" sliver.
+static void driveBoundaryCurve(BimbierasPlugin& plugin)
+{
+    Command c;
+    c.type = CmdType::SetCurvePoints;
+    c.a = 0;
+    c.b = 0;
+    c.ptCount = 3;
+    c.pts[0] = { 0.f,     1.f };
+    c.pts[1] = { 0.9995f, 0.15f };
+    c.pts[2] = { 1.f,     0.f };
+    plugin.uiCommand(c);
+    plugin.NewTick();
+}
+
 // Push a settings change and let the engine apply it so the mirror feeds panels.
 static void applySettings(BimbierasPlugin& plugin, const Settings& st)
 {
@@ -191,6 +208,9 @@ int main()
         shot(editor, 760, 760, root.getChildFile("User/ui-check-r9-e5-curve-760.png"));
         editor.showCurveEditorForPreview(0, 0, true);
         shot(editor, 760, 760, root.getChildFile("User/ui-check-r9-e5-curve-save-760.png"));
+        driveBoundaryCurve(plugin);
+        editor.showCurveEditorForPreview(0, 0);
+        shot(editor, 760, 760, root.getChildFile("User/ui-check-r13-5-boundary-760.png"));
     }
     juce::shutdownJuce_GUI();
     return 0;

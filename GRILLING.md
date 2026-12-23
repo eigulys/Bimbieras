@@ -687,6 +687,31 @@ E5 (tema + logo + 760×760 + aspect-snap) turėjo tris vietas, kur plano tekstas
 - **Sąmoningas nuokrypis nuo SDK pavyzdžių:** `InternalController_VC`/ModulatorX kas tick siunčia ir `0` neaktyviems outams (`SDK-RESEARCH.md` 1 skyrius) — Bimbieras nesiunčia nieko nei neaktyviam, nei ką tik įgytam maitinimui.
 - **Laukia vartotojo FL 2026 patikros** (`README.md` checklist „LED + freeze (E2) + emisija (#8)"): prijungus makro prie jau sukonfigūruoto parametro taikinys **nejuda** tol, kol macro nejuda; antras šaltinis į aktyvų out'ą sujuda iškart; `.flp` įkėlimas po pilno FL uždarymo taikinių neperkėlia; standby ~0 % CPU. Issue **#8 lieka atidarytas** iki to patvirtinimo (kaip #9).
 
+# ISSUE_PLAN vykdymas — #5 kreivės galiniai taškai (2026-12-23)
+
+Šaltinis: GitHub issue #5 + `ISSUE_PLAN.md` rev 2 (P1, `qwen3.8-flash`). Issue reikalavimas: **abu galiniai Y tempiami patikimai**, o spragtelėjus/pritraukus prie vertikalios ribos galo X privalo būti **tiksliai** 0 / 1 — anksčiau matytas „antras galas", kuris atrodo priklijuotas prie ašies, bet turi nemažą X atstumą → outo šuolis range gale.
+
+## Šakninė priežastis (patikrinta kode)
+
+Dvi nepriklausomos priežastys, kurios abi kuria tą patį simptomą:
+1. `CurveEditor::mouseDown` pirmiausia tikrino `plot_.contains(e.getPosition())`. `plot_` yra sveikaskaitis `Rectangle`, o JUCE `contains()` dešinės/apatinės kraštinės **neįtraukia**; galiniai kvadratėliai piešiami tiksliai ant tų kraštinių (pusė žymeklio yra už plotės). Todėl klikas ant galo būdavo „ne čia" → toje vietoje vykdavo **vidinio taško įterpimas** beveik prie krašto.
+2. Įterptas ar atsitiktinai sukurtas vidinis taškas galėjo atsidurti per `mouseDrag` ribų klampą (`hi = galo X − 0.001f`) arba per grid snap'ą ties **0.999 / 0.001** — tai sub-pikselio atstumas (~0.7 px 700 px plotėje): taškas vizualiai = galas, realiai = rezidualus segmentas, todėl `applyCurvePoints` pačiame range gale šoka į suvirinto galo Y.
+
+## Vykdymo sprendimai (be vartotojo įsikišimo)
+
+- **Vienas normalizatorius visiems šaltiniams:** naujas `Curve.h/.cpp` `normalizeCurvePoints(pts, n)` (grąžina `bool changed`) + `kCurveBoundaryGap = 1/32`. Taikomas `Engine` `SetCurvePoints`, `Persistence::treeToState`, `CurvePresets::parse`/`addOrReplace`, `CurveEditor::open` (jei pakeitė → `sendPoints()`) ir `applySelectedPreset`. Anksčiau kiekvienas šaltinis pats dėjo `pts[0].x = 0` / `pts[n-1].x = 1` ir vidinių tarpo nekontroliavo.
+- **Kodėl 1/32:** lygus smulkiausiam galimam grid žingsniui (`gridDivisions` max 32) → snap'inimo niekada neblokuoja, o atstumas 700 px plotėje ≈ 22 px, t. y. taškas nebeužkloja kito žymeklio ir nebeatrodo kaip galas. **Reguliuojama vienoje konstantoje**, jei FL praktikoje pasirodys per daug/mažai.
+- **Clamp, ne trynimas:** vidinis taškas krašto juostoje yra **priartinamas** prie `kCurveBoundaryGap`, ne išmetamas — Y (vartotojo forma) išlieka, o `pointCount` nesikeičia, todėl UI ir variklio būsenos sutampa.
+- **Hit-test'as prieš ribas + galų prieva:** `hitPoint(p, endpointPriority)` su `kGrabRadius = 8 px` ir `kEndpointGrab = 4 px` prieva galams; dvigubam klikui (trynimui) prieva **netaikoma**, kad šalia galo esantis vidinis taškas vis tiek ištrintų save, o ne „nieko". Įterpimas atmetamas, jei po grid snap'o X patenka į krašto juostą.
+- **Tempiant vidinį tašką: clamp → grid → clamp.** Tvarka svarbi: vienas klampas prieš snap'ą leistų suapvalintą reikšmę vėl išstumti ant 0 / 1.
+
+## #5 rezultatas (2026-12-23) — ĮGYVENDINTA
+
+- `build.bat` žalias; `BimbierasTests.exe` **1903 patikros / 0 klaidų** (buvo 1865; nauja `testCurveBoundarySnap`: asertai **`==`**, ne `approx` — tikslumas yra dalyko esmė; dengia komandą su 0.001/0.9995/−0.5/1.4, `.flp` įkėlimą iš rankiniu būdu surinkto `ValueTree`, presetų banką, `generatePresetPoints` ir `normalizeCurvePoints` idempotiškumą).
+- `BimbierasPreview.exe` → **`User/ui-check-r13-5-boundary-760.png`** (naujas failo vardas, kad media cache nerodytų seno kadro): į variklį siunčiami `{0,1}`, `{0.9995,0.15}`, `{1,0}` → kadre abu kvadratėliai tiksliai kampuose, vidinis taškas matomu segmentu nuo dešinės sienos.
+- **Nepaliesta:** D6/D7 semantika (Y laisvas, min/max nėra), kreivės piešimas, presetų banko formatas („BRPS" v1), `kStateVersion = 4` (jokių naujų laukų → #5 grynai elgsenos/normalizacijos pataisymas), #6 (preset'ų taikymas pasirinkus + INIT) — ten `CurveEditor.cpp` persirašys šią hit-test'io logiką, todėl #6 daromas **po** #5.
+- **Laukia vartotojo FL 2026 patikros** (`README.md` checklist „Kreivė + presetai (E3) + galų tikslumas (#5)"): ar abu galai tempiami nuo pat plotės krašto, ar po Grid snap'o galas lieka tiksliai kampe, ar invertavimas be šuolio, ar miniatiūra vis dar sutampa su editoriumi. Issue **#5 lieka atidarytas** iki to patvirtinimo (kaip #8/#9).
+
 
 
 

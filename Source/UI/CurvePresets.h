@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine/Curve.h"
 #include "Engine/StateTypes.h"
 
 #include <juce_data_structures/juce_data_structures.h>

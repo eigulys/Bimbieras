@@ -33,6 +33,32 @@ float applyCurvePoints(const CurvePoint* pts, int n, float x)
     return pts[n - 1].y;
 }
 
+static float clampRange(float v, float lo, float hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+bool normalizeCurvePoints(CurvePoint* pts, int n)
+{
+    if (pts == nullptr || n < 2)
+        return false;
+    bool changed = false;
+    for (int i = 0; i < n; ++i) {
+        float x = clamp01(pts[i].x);
+        const float y = clamp01(pts[i].y);
+        if (i == 0)
+            x = 0.f;
+        else if (i == n - 1)
+            x = 1.f;
+        else
+            x = clampRange(x, kCurveBoundaryGap, 1.f - kCurveBoundaryGap);
+        changed = changed || (pts[i].x != x) || (pts[i].y != y);
+        pts[i].x = x;
+        pts[i].y = y;
+    }
+    return changed;
+}
+
 int generatePresetPoints(int id, CurvePoint* pts, int maxPoints)
 {
     if (maxPoints < 2)

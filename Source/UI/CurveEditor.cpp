@@ -5,6 +5,15 @@
 
 namespace bimbieras {
 
+namespace {
+// Grab tolerance in pixels (#5). The endpoint squares are drawn centred on the
+// plot boundary, so half of each marker lies outside plot_ - the reach bonus is
+// what makes them grabbable there.
+constexpr float kGrabRadius = 8.f;
+constexpr float kGrabEps = 0.1f;      // keeps the historical 8.1 px tolerance
+constexpr float kEndpointGrab = 4.f;
+} // namespace
+
 CurveEditor::CurveEditor(BimbierasPlugin& plugin, std::function<void()> onClose)
     : plugin_(plugin), onClose_(std::move(onClose))
 {
@@ -88,6 +97,11 @@ void CurveEditor::open(int macro, int assign, const Assignment& a, const Setting
         count_ = a.pointCount;
         for (int i = 0; i < count_; ++i)
             pts_[i] = a.points[i];
+        // A curve saved before the boundary rules could hold an interior point
+        // welded to the edge; normalize once on open so the picture and the
+        // emitted value agree (#5).
+        if (normalizeCurvePoints(pts_, count_))
+            sendPoints();
     } else {
         // Materialize the stored shape (linear for new assignments; legacy
         // presets keep their sound) as freely editable breakpoints.
@@ -205,14 +219,19 @@ CurvePoint CurveEditor::fromScreen(juce::Point<float> p) const
     return out;
 }
 
-int CurveEditor::hitPoint(juce::Point<float> p) const
+int CurveEditor::hitPoint(juce::Point<float> p, bool endpointPriority) const
 {
     // Nearest point within the radius, so overlapping points stay reachable.
+    // Endpoints get extra reach (#5): they sit exactly on the plot boundary,
+    // where a click also lands on the marker's outer half. Double-click delete
+    // drops the bonus so a point beside an endpoint still deletes itself.
     int best = -1;
-    float bestDist = 8.1f;
+    float bestDist = kGrabRadius + kGrabEps;   // caps interior reach at the old
+                                               // 8.1 px; the endpoint bonus goes past it
     for (int i = 0; i < count_; ++i) {
-        const float d = toScreen(pts_[i]).getDistanceFrom(p);
-        if (d <= bestDist) {
+        const float reach = (endpointPriority && isEndpoint(i)) ? kEndpointGrab : 0.f;
+        const float d = toScreen(pts_[i]).getDistanceFrom(p) - reach;
+        if (d < bestDist) {
             bestDist = d;
             best = i;
         }
@@ -231,28 +250,34 @@ void CurveEditor::applyGrid(CurvePoint& p) const
 
 void CurveEditor::mouseDown(const juce::MouseEvent& e)
 {
-    if (!plot_.contains(e.getPosition()))
-        return;
     const auto p = e.position.toFloat();
+    // Hit-test BEFORE any bounds guard (#5): plot_ is an integer rectangle whose
+    // right/bottom edge Rectangle::contains() excludes, and the endpoints sit
+    // exactly on that edge - guarding first made them ungrabbable, so the same
+    // click fell through and injected a near-boundary interior point that looked
+    // like an endpoint but kept a residual X gap.
     const int idx = hitPoint(p);
     if (idx >= 0 && idx < count_) {
         dragIndex_ = idx;   // endpoints drag vertically too (D7)
-    } else if (idx < 0 && count_ < kMaxCurvePoints) {
-        CurvePoint np = fromScreen(p);
-        applyGrid(np);
-        if (np.x <= 0.f || np.x >= 1.f)
-            return;
-        int at = 1;
-        while (at < count_ - 1 && pts_[at].x < np.x)
-            ++at;
-        for (int i = count_; i > at; --i)
-            pts_[i] = pts_[i - 1];
-        pts_[at] = np;
-        ++count_;
-        dragIndex_ = at;
-        presetHint_ = CurveCustom;
-        sendPoints();
+        repaint();
+        return;
     }
+    if (!plot_.toFloat().contains(p) || count_ >= kMaxCurvePoints)
+        return;
+    CurvePoint np = fromScreen(p);
+    applyGrid(np);
+    if (np.x < kCurveBoundaryGap || np.x > 1.f - kCurveBoundaryGap)
+        return;   // the boundary strip belongs to the pinned endpoints
+    int at = 1;
+    while (at < count_ - 1 && pts_[at].x < np.x)
+        ++at;
+    for (int i = count_; i > at; --i)
+        pts_[i] = pts_[i - 1];
+    pts_[at] = np;
+    ++count_;
+    dragIndex_ = at;
+    presetHint_ = CurveCustom;
+    sendPoints();
     repaint();
 }
 
@@ -263,13 +288,18 @@ void CurveEditor::mouseDrag(const juce::MouseEvent& e)
     presetHint_ = CurveCustom;
     CurvePoint p = fromScreen(e.position.toFloat());
     if (isEndpoint(dragIndex_)) {
-        // X stays welded to 0 / 1; only Y moves, which is the whole range
-        // control now that min/max are gone (D6/D7).
+        // Only Y moves, which is the whole range control now that min/max are
+        // gone (D6/D7). X is welded after the grid snap, so snapping can never
+        // leave a residual gap beside the boundary (#5).
         applyGrid(p);
         p.x = (dragIndex_ == 0) ? 0.f : 1.f;
         pts_[dragIndex_] = p;
     } else {
+        // Clamp -> snap -> clamp: grid rounding may push an interior point onto
+        // a boundary, and the second clamp keeps it a visible segment away (#5).
+        p.x = juce::jlimit(kCurveBoundaryGap, 1.f - kCurveBoundaryGap, p.x);
         applyGrid(p);
+        p.x = juce::jlimit(kCurveBoundaryGap, 1.f - kCurveBoundaryGap, p.x);
         const float lo = pts_[dragIndex_ - 1].x + 0.001f;
         const float hi = pts_[dragIndex_ + 1].x - 0.001f;
         p.x = p.x < lo ? lo : (p.x > hi ? hi : p.x);
@@ -288,7 +318,7 @@ void CurveEditor::mouseUp(const juce::MouseEvent&)
 void CurveEditor::mouseDoubleClick(const juce::MouseEvent& e)
 {
     // Endpoints cannot be deleted - a curve always spans 0..1 (D7).
-    const int idx = hitPoint(e.position.toFloat());
+    const int idx = hitPoint(e.position.toFloat(), false);
     if (idx > 0 && idx < count_ - 1) {
         for (int i = idx; i < count_ - 1; ++i)
             pts_[i] = pts_[i + 1];
@@ -371,8 +401,7 @@ void CurveEditor::applySelectedPreset()
     count_ = juce::jmin(en->count, kMaxCurvePoints);
     for (int i = 0; i < count_; ++i)
         pts_[i] = en->pts[i];
-    pts_[0].x = 0.f;
-    pts_[count_ - 1].x = 1.f;
+    normalizeCurvePoints(pts_, count_);   // #5: exact boundary X, no sliver interiors
     dragIndex_ = -1;
     presetHint_ = CurveCustom;
     sendPoints();

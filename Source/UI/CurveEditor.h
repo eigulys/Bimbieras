@@ -14,6 +14,9 @@ namespace bimbieras {
 // optional snap-to-grid on both axes (default 12 divisions). Endpoints keep a
 // pinned X (0 and 1) but their Y is freely draggable, which is how a range gets
 // inverted (D7) - the miniature in AssignmentPanel draws the same points.
+// Endpoint X is welded after every snap (#5), and interior breakpoints stay
+// kCurveBoundaryGap away from the boundary, so no point can look like an
+// endpoint while keeping a residual gap that jumps the output at the range end.
 // Below the grid row sits the global preset bank (D8): pick, save, apply, delete.
 class CurveEditor : public juce::Component {
 public:
@@ -35,7 +38,7 @@ private:
     void applyGrid(CurvePoint& p) const;
     juce::Point<float> toScreen(const CurvePoint& p) const;
     CurvePoint fromScreen(juce::Point<float> p) const;
-    int hitPoint(juce::Point<float> p) const;
+    int hitPoint(juce::Point<float> p, bool endpointPriority = true) const;
     bool isEndpoint(int idx) const { return idx == 0 || idx == count_ - 1; }
     int gridRowY() const;
     int presetRowY() const;

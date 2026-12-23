@@ -148,6 +148,7 @@ bool treeToState(const juce::ValueTree& tree, State& out)
                         a.points[i].x = clamp01(xy[i * 2]);
                         a.points[i].y = clamp01(xy[i * 2 + 1]);
                     }
+                    normalizeCurvePoints(a.points, pc);   // #5: weld endpoint X on load too
                     a.pointCount = pc;
                 } else {
                     a.pointCount = 0;

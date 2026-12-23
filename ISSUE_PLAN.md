@@ -80,6 +80,12 @@ Note stack (E2) · Matrix (E2/E4) · ValueBox (E4) · Repaint cost / ValueBox & 
   - Guarantee X exactly 0/1 in every path (drag, preset apply, engine clamp).
   - Regression: `SetCurvePoints` near-boundary X (0.999/0.001) → exact 0/1, endpoint Y free, no boundary interior-point injection.
 - **Verify:** `build\BimbierasTests.exe`; manual FL 2026 — drag both endpoint Ys, inversion without jumps.
+- **STATUS 2026-12-23 — ĮGYVENDINTA (lausia vartotojo FL 2026 patikros).** `build.bat` žalias, `BimbierasTests.exe` **1903 / 0** (buvo 1865; nauja `testCurveBoundarySnap`), `BimbierasPreview.exe` → `User/ui-check-r13-5-boundary-760.png` (galai kampuose, vidinis taškas matomu segmentu nuo sienos).
+  - **Papildoma šakninė priežastis (ne tik `plot_.contains`):** `mouseDrag` vidinio taško ribų klampas (`hi = galo X − 0.001f`) ir grid snap'as leisdavo **0.999 / 0.001** vidinį tašką — sub-pikselio „pseudo-galą" su rezidualiu segmentu. Tai ir yra issue aprašytas „antras galas, kuris atrodo sukimptas į ašį, bet turi X atstumą".
+  - **DONE:** vienas `Curve.h/.cpp` `normalizeCurvePoints()` + `kCurveBoundaryGap = 1/32` (lygus smulkiausiam grid žingsniui) — taikomas **visuose** taškų šaltiniuose: `Engine::SetCurvePoints` (pakeitė rankinį `tmp[0].x=0`/`tmp[n-1].x=1`), `Persistence::treeToState`, `CurvePresets::parse`/`addOrReplace`, `CurveEditor::open` (+ `sendPoints()` jei pakeista) ir `applySelectedPreset`. Vidiniai X **clamp'inami**, ne trinami (`pointCount` stabilus, Y išsaugomas).
+  - **DONE (UI):** `mouseDown` dabar hit-test'ina **prieš** ribas (galai sugriebiami ant pat plotės, +4 px prieva; dvigubam klikui prieva netaikoma); įterpimas atmestas krašto juostoje po grid snap'o; vidinio taško drag = **clamp → grid → clamp** (snap'as negali išstumti ant 0/1); galų X suvirinamas **po** `applyGrid` (kaip ir buvo).
+  - **Neliesta:** D6/D7 semantika, kreivės piešimas, banko formatas, `kStateVersion = 4` (naujų laukų nėra), #6 (CurveEditor — daromas po #5).
+  - **Liko vartotojui:** FL 2026 (`README.md` checklist „Kreivė + presetai (E3) + galų tikslumas (#5)") — abiejų galų Y drag nuo pat krašto, invertavimas be šuolių, po Grid snap'o galas tiksliai kampe, miniatiūra sutampa. **Po patvirtinimo — issue #5 uždarymas** (gh: „C:\Program Files\GitHub CLI\gh.exe issue close 5").
 
 ### #4 — Auto cursor Spin/Inertia redesign (0–100 UI scale optional) — P1
 - **Tier:** `qwen4-max (high)` — physics behavior redesign + serialization bump.

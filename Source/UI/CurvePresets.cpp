@@ -50,8 +50,7 @@ bool CurvePresets::parse(const juce::ValueTree& root, std::vector<Entry>& out)
             e.pts[j].x = clamp01(static_cast<float>(static_cast<double>((*arr)[j * 2])));
             e.pts[j].y = clamp01(static_cast<float>(static_cast<double>((*arr)[j * 2 + 1])));
         }
-        e.pts[0].x = 0.f;          // endpoint X stays pinned (D7), Y is free
-        e.pts[n - 1].x = 1.f;
+        normalizeCurvePoints(e.pts, n);    // endpoint X stays pinned (D7), Y is free; #5 keeps interiors off the boundary
         e.count = n;
         out.push_back(std::move(e));
         if (static_cast<int>(out.size()) >= kMaxEntries)
@@ -147,8 +146,7 @@ bool CurvePresets::addOrReplace(const juce::String& rawName, const CurvePoint* p
         e.pts[i].x = clamp01(pts[i].x);
         e.pts[i].y = clamp01(pts[i].y);
     }
-    e.pts[0].x = 0.f;
-    e.pts[n - 1].x = 1.f;
+    normalizeCurvePoints(e.pts, n);   // D7 / #5: same boundary rules as the engine
 
     if (existing >= 0)
         entries_[static_cast<size_t>(existing)] = std::move(e);

@@ -714,6 +714,119 @@ static void testCurvePoints()
     CHECK(approx(outs[5], 0.6f + (1.f - 0.6f) * ((0.5f - 0.4f) / 0.6f)));
 }
 
+// #5: an interior breakpoint that only *looks* like an endpoint (sub-pixel X gap
+// beside a boundary) leaves a residual segment, so the emitted value jumps at the
+// range end. Endpoint X has to be bit-exact 0 / 1 with Y free, and interiors must
+// stay a visible segment away from both boundaries - in every path that can feed
+// points in (command, .flp load, preset bank, generated preset).
+static void testCurveBoundarySnap()
+{
+    Engine e;
+    e.init(makeDefaultState());
+    setSmoothing(e, 0.f);
+    bindRow(e, 0, 0, 0);
+
+    Command c = cmd(CmdType::SetCurvePoints);
+    c.a = 0; c.b = 0;
+    c.ptCount = 4;
+    c.pts[0] = { 0.001f, 0.9f };    // endpoint: X welded to exactly 0, Y kept
+    c.pts[1] = { 1.4f,    0.3f };   // interior past the right edge -> 1 - gap
+    c.pts[2] = { -0.5f,   0.6f };   // interior past the left edge  -> gap
+    c.pts[3] = { 0.9999f, 0.1f };   // endpoint: X welded to exactly 1, Y kept
+    CHECK(e.pushCommand(c));
+    e.tick(0.001f);
+    State s; float outs[kMaxOuts];
+    e.readMirror(s, outs);
+    const Assignment& a = s.assigns[0][0];
+    CHECK(a.pointCount == 4);                    // clamped: never dropped, never injected
+    CHECK(a.points[0].x == 0.f);                 // exact, so approx() would not prove it
+    CHECK(a.points[3].x == 1.f);
+    CHECK(a.points[1].x == kCurveBoundaryGap);   // interiors arrive sorted by x
+    CHECK(a.points[2].x == 1.f - kCurveBoundaryGap);
+    CHECK(a.points[0].y == 0.9f);
+    CHECK(a.points[3].y == 0.1f);
+
+    // the stored endpoint Y is what the transfer produces at the range ends
+    e.setMacroInput(0, 0.f);
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(approx(outs[0], 0.9f));
+    e.setMacroInput(0, 1.f);
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    CHECK(approx(outs[0], 0.1f));
+
+    // normalizer is exact and idempotent (a canonical curve rewrites nothing)
+    CurvePoint pts[3] = { { 0.3f, 0.5f }, { 0.9999f, 0.25f }, { 0.7f, 0.1f } };
+    CHECK(normalizeCurvePoints(pts, 3));
+    CHECK(pts[0].x == 0.f);
+    CHECK(pts[2].x == 1.f);
+    CHECK(pts[1].x == 1.f - kCurveBoundaryGap);
+    CHECK(!normalizeCurvePoints(pts, 3));
+    CHECK(!normalizeCurvePoints(pts, 1));
+
+    // materialized presets already carry exact endpoints
+    CurvePoint gen[kMaxCurvePoints];
+    const int n = generatePresetPoints(CurveSCurve, gen, kMaxCurvePoints);
+    CHECK(n == 9);
+    CHECK(gen[0].x == 0.f);
+    CHECK(gen[n - 1].x == 1.f);
+    CHECK(gen[1].x >= kCurveBoundaryGap);
+    CHECK(gen[n - 2].x <= 1.f - kCurveBoundaryGap);
+
+    // .flp load welds the same way (a pre-fix file may hold sliver points)
+    {
+        juce::ValueTree root("Bimbieras");
+        root.setProperty("version", persistence::kStateVersion, nullptr);
+        juce::ValueTree assigns("Assignments");
+        juce::ValueTree perMacro("A");
+        perMacro.setProperty("i", 0, nullptr);
+        perMacro.setProperty("count", 1, nullptr);
+        juce::ValueTree item("a");
+        item.setProperty("out", 0, nullptr);
+        item.setProperty("active", 1, nullptr);
+        item.setProperty("curve", CurveCustom, nullptr);
+        item.setProperty("pc", 3, nullptr);
+        juce::Array<juce::var> xy;
+        xy.add(0.001);  xy.add(0.8);
+        xy.add(0.9995); xy.add(0.4);
+        xy.add(1.0002); xy.add(0.2);
+        item.setProperty("pts", juce::var(xy), nullptr);
+        perMacro.addChild(item, -1, nullptr);
+        assigns.addChild(perMacro, -1, nullptr);
+        root.addChild(assigns, -1, nullptr);
+        State loaded;
+        CHECK(persistence::treeToState(root, loaded));
+        const Assignment& la = loaded.assigns[0][0];
+        CHECK(la.pointCount == 3);
+        CHECK(la.points[0].x == 0.f);
+        CHECK(la.points[2].x == 1.f);
+        CHECK(la.points[1].x == 1.f - kCurveBoundaryGap);
+        CHECK(la.points[0].y == 0.8f);
+    }
+
+    // preset bank keeps the same contract, and the free endpoint Y survives (D7)
+    {
+        const juce::File file = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                    .getChildFile("bimbieras-boundary-test.bin");
+        file.deleteFile();
+        CurvePresets bank(file);
+        CHECK(bank.load());
+        CurvePoint sliver[3] = { { 0.2f, 1.f }, { 0.9999f, 0.5f }, { 0.8f, 0.f } };
+        CHECK(bank.addOrReplace("Sliver", sliver, 3));
+        const auto* en = bank.entry(0);
+        CHECK(en != nullptr);
+        if (en != nullptr) {
+            CHECK(en->pts[0].x == 0.f);
+            CHECK(en->pts[2].x == 1.f);
+            CHECK(en->pts[1].x == 1.f - kCurveBoundaryGap);
+            CHECK(en->pts[0].y == 1.f);
+            CHECK(en->pts[2].y == 0.f);
+        }
+        file.deleteFile();
+    }
+}
+
 // Deterministic morph surface: S0=(0,1) macro0=1, S1=(1,1) macro0=0,
 // S2/S3 at the bottom corners with macro0=0. Macro 0 feeds A1.
 static void setupSquareSurface(Engine& e)
@@ -1549,6 +1662,7 @@ int main()
     testNoteStack();
     testMorphSurface();
     testCurvePoints();
+    testCurveBoundarySnap();
     testSmoothingAndStandby();
     testSmoothing3s();
     testRealtimeMacroFaderRecall();
