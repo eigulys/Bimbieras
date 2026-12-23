@@ -4,9 +4,11 @@
 #include "Bridge/BimbierasPlugin.h"
 #include "UI/CurveEditor.h"
 #include "UI/PluginEditor.h"
+#include "UI/ValueBox.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <cmath>
 #include <cstdio>
 
 using namespace bimbieras;
@@ -263,6 +265,107 @@ static void applySettings(BimbierasPlugin& plugin, const Settings& st)
         plugin.NewTick();
 }
 
+// ---------------------------------------------------------------------------
+// #4 auto-scale check: the MorphPanel strip shows 0-100 while the engine keeps
+// physical units (speed u/s, inertia -1..1, spin deg/s). Verifies the displayed
+// mapping and that dragging a box writes the mapped physical values back into
+// the engine. ValueBox mouse handlers are driven directly, like the curve
+// gestures; the failure count feeds the process exit code.
+// ---------------------------------------------------------------------------
+static void collectValueBoxes(juce::Component& root, juce::Array<ValueBox*>& out)
+{
+    for (int i = 0; i < root.getNumChildComponents(); ++i) {
+        auto* c = root.getChildComponent(i);
+        if (c == nullptr)
+            continue;
+        if (auto* vb = dynamic_cast<ValueBox*>(c))
+            out.add(vb);
+        collectValueBoxes(*c, out);
+    }
+}
+
+static void checkAuto(const char* what, BimbierasPlugin& plugin,
+                      float speed, float inertia, float spin)
+{
+    for (int i = 0; i < 3; ++i)
+        plugin.NewTick();
+    State s;
+    float outs[kMaxOuts];
+    bool ok = plugin.uiReadState(s, outs);
+    if (ok) {
+        ok = std::fabs(s.settings.autoSpeed - speed) < 0.005f
+             && std::fabs(s.settings.autoInertia - inertia) < 0.005f
+             && std::fabs(s.settings.autoSpin - spin) < 0.5f;
+    }
+    std::printf("%-34s %s  speed=%.4f inertia=%.3f spin=%.2f\n", what,
+                ok ? "ok" : "FAIL",
+                static_cast<double>(s.settings.autoSpeed),
+                static_cast<double>(s.settings.autoInertia),
+                static_cast<double>(s.settings.autoSpin));
+    if (!ok)
+        ++gGestureFails;
+}
+
+static void probeAutoScale(BimbierasPlugin& plugin, PluginEditor& editor)
+{
+    // MorphPanel is added to content_ before NotesPanel, so the first three
+    // ValueBoxes in tree order are Speed / Inertia / Spin (the NotesPanel
+    // Time/Min/Max boxes follow).
+    juce::Array<ValueBox*> boxes;
+    collectValueBoxes(editor, boxes);
+    if (boxes.size() != 6) {
+        std::printf("FAIL expected 6 ValueBoxes, found %d\n", boxes.size());
+        ++gGestureFails;
+        return;
+    }
+    ValueBox* speed = boxes[0];
+    ValueBox* inertia = boxes[1];
+    ValueBox* spin = boxes[2];
+
+    // Engine holds speed 0.4 / inertia 0.6 / spin 25 (set in main): the strip
+    // must display the mapped 0-100 values (56 / 60 / 28).
+    const double wantSpeedUi = std::round(100.0 * std::log(0.4 / 0.05) / std::log(40.0));
+    const double wantInertiaUi = 60.0;
+    const double wantSpinUi = std::round(100.0 * std::log(1.0 + (25.0 / 360.0) * (std::exp(3.0) - 1.0)) / 3.0);
+    const bool shown = speed->getValue() == wantSpeedUi
+                       && inertia->getValue() == wantInertiaUi
+                       && spin->getValue() == wantSpinUi;
+    std::printf("%-34s %s  shown %.0f/%.0f/%.0f\n", "auto strip shows 0-100 scale",
+                shown ? "ok" : "FAIL", speed->getValue(), inertia->getValue(), spin->getValue());
+    if (!shown)
+        ++gGestureFails;
+
+    juce::MouseInputSource src = juce::Desktop::getInstance().getMainMouseSource();
+    const juce::Time t;
+    auto drag = [&](ValueBox* box, float dy) {
+        const juce::Point<float> p(5.f, 10.f);
+        auto ev = [&](float y, bool dragged) {
+            return juce::MouseEvent(src, juce::Point<float>(5.f, y),
+                                    juce::ModifierKeys::leftButtonModifier, 1.f, 0.f, 0.f,
+                                    0.f, 0.f, box, box, t, p, t, 1, dragged);
+        };
+        box->mouseDown(ev(10.f, false));
+        box->mouseDrag(ev(10.f + dy, true));
+        box->mouseUp(ev(10.f + dy, true));
+    };
+
+    // Sensitivity 0.5 units/px: spin +40 px up = +20 -> ui 48 -> ~60.75 deg/s.
+    // sendSettings reads all three boxes, so speed quantizes to ui 56 (~0.3946).
+    drag(spin, -40.f);
+    const float spin48 = static_cast<float>(360.0 * (std::exp(3.0 * 48.0 / 100.0) - 1.0) / (std::exp(3.0) - 1.0));
+    const float speed56 = static_cast<float>(0.05 * std::pow(40.0, 56.0 / 100.0));
+    checkAuto("spin drag up -> deg/s", plugin, speed56, 0.6f, spin48);
+
+    // Speed 20 px down = -10 -> ui 46 -> ~0.2729 u/s.
+    drag(speed, 20.f);
+    const float speed46 = static_cast<float>(0.05 * std::pow(40.0, 46.0 / 100.0));
+    checkAuto("speed drag down -> u/s", plugin, speed46, 0.6f, spin48);
+
+    // Inertia 60 px down = -30 -> ui 30 -> 0.3.
+    drag(inertia, 60.f);
+    checkAuto("inertia drag down -> swing", plugin, speed46, 0.3f, spin48);
+}
+
 static void shot(PluginEditor& editor, int w, int h, const juce::File& file)
 {
     editor.setSize(w, h);
@@ -310,6 +413,10 @@ int main()
             }
         }
         shot(editor, 760, 760, root.getChildFile("User/ui-check-r9-e5-panels-760.png"));
+        // #4: the auto strip now shows the 0-100 scale - new filename so the
+        // media cache cannot serve the old physical-unit strip.
+        shot(editor, 760, 760, root.getChildFile("User/ui-check-r14-4-auto-760.png"));
+        probeAutoScale(plugin, editor);
 
         // Matrix view: the morph cursor must be hidden (D5).
         {

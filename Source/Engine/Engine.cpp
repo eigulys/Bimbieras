@@ -77,6 +77,7 @@ void Engine::init(const State& s)
     ballY_ = s.morphY;
     ballDirX_ = 1.f;
     ballDirY_ = 0.f;
+    ballSpeed_ = ballSpeedTarget_ = s.settings.autoSpeed;
     firstTick_ = true;
     mirrorDirty_ = true;
     noteMorphActive_ = false;
@@ -444,16 +445,18 @@ void Engine::applyCommand(const Command& c)
             if (s.morphView > 1)                s.morphView = 1;
             if (!(s.autoSpeed >= 0.05f))        s.autoSpeed = 0.05f;   // D9
             if (s.autoSpeed > 2.f)              s.autoSpeed = 2.f;
-            if (!(s.autoInertia >= 0.f))        s.autoInertia = 0.f;
+            if (!(s.autoInertia >= -1.f))       s.autoInertia = -1.f;  // #4
             if (s.autoInertia > 1.f)            s.autoInertia = 1.f;
-            if (!(s.autoSpin >= -180.f))        s.autoSpin = -180.f;
-            if (s.autoSpin > 180.f)             s.autoSpin = 180.f;
+            if (!(s.autoSpin >= -360.f))        s.autoSpin = -360.f;
+            if (s.autoSpin > 360.f)             s.autoSpin = 360.f;
             const bool viewChanged = s.morphView != state_.settings.morphView;
             if (s.autoMorphOn && !state_.settings.autoMorphOn) {
                 // Switching the autonomous cursor on: start from where the
-                // manual cursor stands, keep the last heading.
+                // manual cursor stands, keep the last heading, cruise at base
+                // speed until a bounce swings it (#4).
                 ballX_ = state_.morphX;
                 ballY_ = state_.morphY;
+                ballSpeed_ = ballSpeedTarget_ = s.autoSpeed;
                 morphGlide_ = false;
             }
             state_.settings = s;
@@ -508,47 +511,50 @@ void Engine::applyCommand(const Command& c)
     }
 }
 
-// Autonomous cursor (D9): straight flight at autoSpeed units/s, wall bounce
-// into [0,1], autoSpin degrees added to the heading on every bounce,
-// autoInertia smooths the heading change (0 = hard snap, 1 = very wide arc).
+// Autonomous cursor (D9, redesigned by #4): continuous curved flight.
+// autoSpin is a signed turn rate (deg/s) applied every tick, so the path
+// bends even between bounces (+ = CCW, - = CW). Walls reflect the heading
+// hard - no heading smoothing, so the cursor can never stick to a wall.
+// autoInertia (-1..1) swings the flight speed after each bounce: the target
+// becomes autoSpeed * (1 - 0.8 * inertia) (+ decays, - grows), then both the
+// target and the actual speed glide back to autoSpeed. The swing is bounded
+// to [0.2, 1.8] * autoSpeed, so even at +1 the cursor keeps bouncing.
 void Engine::tickAutoBall(float dt)
 {
     if (dt <= 0.f)
         return;
     const Settings& st = state_.settings;
-    float vx = ballDirX_ * st.autoSpeed * dt;
-    float vy = ballDirY_ * st.autoSpeed * dt;
-    float nx = ballX_ + vx;
-    float ny = ballY_ + vy;
 
-    bool bounced = false;
-    if (nx < 0.f)      { nx = 0.f; vx = -vx; bounced = true; }
-    else if (nx > 1.f) { nx = 1.f; vx = -vx; bounced = true; }
-    if (ny < 0.f)      { ny = 0.f; vy = -vy; bounced = true; }
-    else if (ny > 1.f) { ny = 1.f; vy = -vy; bounced = true; }
+    // Inertia: gradual post-bounce decay/growth and recovery to base speed.
+    const float aT = 1.f - std::exp(-dt / 0.6f);
+    ballSpeedTarget_ += (st.autoSpeed - ballSpeedTarget_) * aT;
+    const float aS = 1.f - std::exp(-dt / 0.2f);
+    ballSpeed_ += (ballSpeedTarget_ - ballSpeed_) * aS;
 
-    if (bounced && st.autoSpin != 0.f) {
-        const float a = st.autoSpin * (3.14159265358979f / 180.f);
+    // Spin: continuous heading rotation (curved trajectory).
+    const float a = st.autoSpin * (3.14159265358979f / 180.f) * dt;
+    if (a != 0.f) {
         const float ca = std::cos(a), sa = std::sin(a);
-        const float rx = vx * ca - vy * sa;
-        const float ry = vx * sa + vy * ca;
-        vx = rx; vy = ry;
-    }
-
-    const float len = std::sqrt(vx * vx + vy * vy);
-    if (len > 1e-9f) {
-        const float tdx = vx / len, tdy = vy / len;
-        const float k = (st.autoInertia <= 0.f)
-            ? 1.f
-            : 1.f - std::exp(-dt / (st.autoInertia * 0.3f));
-        float dx = ballDirX_ + (tdx - ballDirX_) * k;
-        float dy = ballDirY_ + (tdy - ballDirY_) * k;
-        const float dl = std::sqrt(dx * dx + dy * dy);
-        if (dl > 1e-9f) {
-            ballDirX_ = dx / dl;
-            ballDirY_ = dy / dl;
+        const float rx = ballDirX_ * ca - ballDirY_ * sa;
+        const float ry = ballDirX_ * sa + ballDirY_ * ca;
+        const float rl = std::sqrt(rx * rx + ry * ry);
+        if (rl > 1e-9f) {
+            ballDirX_ = rx / rl;
+            ballDirY_ = ry / rl;
         }
     }
+
+    float nx = ballX_ + ballDirX_ * ballSpeed_ * dt;
+    float ny = ballY_ + ballDirY_ * ballSpeed_ * dt;
+
+    bool bounced = false;
+    if (nx < 0.f)      { nx = 0.f; ballDirX_ = std::fabs(ballDirX_); bounced = true; }
+    else if (nx > 1.f) { nx = 1.f; ballDirX_ = -std::fabs(ballDirX_); bounced = true; }
+    if (ny < 0.f)      { ny = 0.f; ballDirY_ = std::fabs(ballDirY_); bounced = true; }
+    else if (ny > 1.f) { ny = 1.f; ballDirY_ = -std::fabs(ballDirY_); bounced = true; }
+
+    if (bounced)
+        ballSpeedTarget_ = st.autoSpeed * (1.f - 0.8f * st.autoInertia);
 
     ballX_ = nx;
     ballY_ = ny;
@@ -658,6 +664,7 @@ void Engine::tick(float dt)
         morphTargetY_ = state_.morphY;
         ballX_ = state_.morphX;
         ballY_ = state_.morphY;
+        ballSpeed_ = ballSpeedTarget_ = state_.settings.autoSpeed;
         surface_.rebuild(state_);   // saved macros stay authoritative until an edit
         work = true;
     }

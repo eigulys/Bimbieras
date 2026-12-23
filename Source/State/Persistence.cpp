@@ -102,9 +102,10 @@ bool treeToState(const juce::ValueTree& tree, State& out)
 {
     if (!tree.isValid() || !tree.hasType("Bimbieras"))
         return false;
-    // v4 is the only loadable schema (round 9, D6): older states carried min/max
-    // and dynamic assignment counts that no longer exist, so they are refused
-    // instead of migrated - the caller keeps the default state.
+    // v5 is the only loadable schema (D6, #4): older states carried min/max,
+    // dynamic assignment counts or the old auto-cursor semantics (spin as
+    // degrees per bounce, inertia as 0..1 heading smoothing), so they are
+    // refused instead of migrated - the caller keeps the default state.
     if (static_cast<int>(tree.getProperty("version", 0)) != kStateVersion)
         return false;
 
@@ -205,9 +206,9 @@ bool treeToState(const juce::ValueTree& tree, State& out)
         s.settings.autoMorphOn = static_cast<bool>(static_cast<int>(settings.getProperty("autoMorphOn", 0)));
         s.settings.autoSpeed = juce::jlimit(0.05f, 2.f,
             static_cast<float>(static_cast<double>(settings.getProperty("autoSpeed", 0.25))));
-        s.settings.autoInertia = juce::jlimit(0.f, 1.f,
+        s.settings.autoInertia = juce::jlimit(-1.f, 1.f,
             static_cast<float>(static_cast<double>(settings.getProperty("autoInertia", 0.5))));
-        s.settings.autoSpin = juce::jlimit(-180.f, 180.f,
+        s.settings.autoSpin = juce::jlimit(-360.f, 360.f,
             static_cast<float>(static_cast<double>(settings.getProperty("autoSpin", 0.0))));
     }
 

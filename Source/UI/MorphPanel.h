@@ -13,9 +13,10 @@ namespace bimbieras {
 // Press one, then pick a snapshot (click in the morph field or a MIDI note) to
 // load it into that scene; the button disarms itself. Press again to cancel.
 // The fader crossfades A<->B (R2-Q6 load rule lives in the engine).
-// Bottom strip (E4, D9): the autonomous X/Y cursor - an "Auto" lamp plus
-// Speed / Inertia / Spin ValueBoxes. The lamp stays live even with the editor
-// closed; the engine owns the physics.
+// Bottom strip (E4, D9/#4): the autonomous X/Y cursor - an "Auto" lamp plus
+// Speed / Inertia / Spin ValueBoxes on a 0-100 scale (mapped to the engine's
+// physical units). The lamp stays live even with the editor closed; the engine
+// owns the physics.
 class MorphPanel : public juce::Component {
 public:
     explicit MorphPanel(BimbierasPlugin& plugin);

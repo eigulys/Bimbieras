@@ -1,7 +1,37 @@
 #include "MorphPanel.h"
 #include "UI/Theme.h"
 
+#include <cmath>
+
 namespace bimbieras {
+
+// #4: the auto strip shows a 0-100 scale (signed for Inertia/Spin) while the
+// engine keeps physical units. Speed maps exponentially over its 40x range
+// (0.05..2 u/s) and Spin magnitude exponentially over 0..360 deg/s, so gentle
+// curves get fine control; Inertia maps linearly to -1..1. UI-only mapping -
+// serialization and the engine never see the 0-100 numbers.
+static double speedToUi(float s)
+{
+    return 100.0 * std::log(static_cast<double>(s) / 0.05) / std::log(40.0);
+}
+
+static float uiToSpeed(double u)
+{
+    return static_cast<float>(0.05 * std::pow(40.0, u / 100.0));
+}
+
+static double spinToUi(float w)
+{
+    const double m = std::fabs(static_cast<double>(w)) / 360.0;
+    const double u = 100.0 * std::log(1.0 + m * (std::exp(3.0) - 1.0)) / 3.0;
+    return w < 0.f ? -u : u;
+}
+
+static float uiToSpin(double u)
+{
+    const double m = (std::exp(3.0 * std::fabs(u) / 100.0) - 1.0) / (std::exp(3.0) - 1.0);
+    return static_cast<float>(360.0 * m * (u < 0.0 ? -1.0 : 1.0));
+}
 
 MorphPanel::MorphPanel(BimbierasPlugin& plugin)
     : plugin_(plugin)
@@ -40,8 +70,9 @@ MorphPanel::MorphPanel(BimbierasPlugin& plugin)
     fader_.onContextMenu = [this] { plugin_.uiShowParamMenu(ParamABFader); };
     addAndMakeVisible(fader_);
 
-    // Autonomous cursor strip (D9). The lamp is the activator; it keeps running
-    // with the editor closed. Engine clamps: speed 0.05..2, inertia 0..1, spin -180..180.
+    // Autonomous cursor strip (D9/#4). The lamp is the activator; it keeps
+    // running with the editor closed. Boxes show 0-100 (see mapping above);
+    // engine clamps: speed 0.05..2 u/s, inertia -1..1, spin -360..360 deg/s.
     autoLed_.setTooltip("Autonomous X/Y morph cursor: on = the cursor drifts and bounces around the field");
     autoLed_.onClick = [this] {
         cached_.autoMorphOn = !cached_.autoMorphOn;
@@ -60,21 +91,21 @@ MorphPanel::MorphPanel(BimbierasPlugin& plugin)
         addAndMakeVisible(*l);
     }
 
-    speedBox_.setRange(0.05, 2.0, 0.01);
-    speedBox_.setSensitivity(0.01);
-    speedBox_.setPrecision(2);
-    speedBox_.setTooltip("Cursor speed in field units per second");
+    speedBox_.setRange(0.0, 100.0, 1.0);
+    speedBox_.setSensitivity(0.5);
+    speedBox_.setPrecision(0);
+    speedBox_.setTooltip("Cursor speed (0-100, exponential: fine control at low speeds)");
 
-    inertiaBox_.setRange(0.0, 1.0, 0.01);
-    inertiaBox_.setSensitivity(0.01);
-    inertiaBox_.setPrecision(2);
-    inertiaBox_.setTooltip("Heading smoothing on bounce (0 = hard bounce, 1 = wide arc)");
+    inertiaBox_.setRange(-100.0, 100.0, 1.0);
+    inertiaBox_.setSensitivity(0.5);
+    inertiaBox_.setPrecision(0);
+    inertiaBox_.setTooltip("Post-bounce speed swing: + gradually slows after each bounce, - speeds up (0 = constant speed)");
 
-    spinBox_.setRange(-180.0, 180.0, 1.0);
-    spinBox_.setSensitivity(2.0);
+    spinBox_.setRange(-100.0, 100.0, 1.0);
+    spinBox_.setSensitivity(0.5);
     spinBox_.setPrecision(0);
     spinBox_.setTextSuffix(juce::String());
-    spinBox_.setTooltip("Degrees added to the heading on every wall bounce");
+    spinBox_.setTooltip("Continuous curve of the path: + bends left, - bends right (0 = straight)");
 
     for (ValueBox* b : { &speedBox_, &inertiaBox_, &spinBox_ }) {
         b->onValueChange = [this] { sendSettings(); };
@@ -126,9 +157,9 @@ void MorphPanel::arm(int scene)
 
 void MorphPanel::sendSettings()
 {
-    cached_.autoSpeed = static_cast<float>(speedBox_.getValue());
-    cached_.autoInertia = static_cast<float>(inertiaBox_.getValue());
-    cached_.autoSpin = static_cast<float>(spinBox_.getValue());
+    cached_.autoSpeed = uiToSpeed(speedBox_.getValue());
+    cached_.autoInertia = static_cast<float>(inertiaBox_.getValue() / 100.0);
+    cached_.autoSpin = uiToSpin(spinBox_.getValue());
     plugin_.uiSetSettings(cached_);
 }
 
@@ -144,12 +175,15 @@ void MorphPanel::refresh(const State& s)
         fader_.setValue(s.fader, juce::dontSendNotification);
 
     autoLed_.setOn(cached_.autoMorphOn);
-    if (!speedBox_.isBusy() && speedBox_.getValue() != cached_.autoSpeed)
-        speedBox_.setValue(cached_.autoSpeed);
-    if (!inertiaBox_.isBusy() && inertiaBox_.getValue() != cached_.autoInertia)
-        inertiaBox_.setValue(cached_.autoInertia);
-    if (!spinBox_.isBusy() && spinBox_.getValue() != cached_.autoSpin)
-        spinBox_.setValue(cached_.autoSpin);
+    const double speedUi = speedToUi(cached_.autoSpeed);
+    const double inertiaUi = static_cast<double>(cached_.autoInertia) * 100.0;
+    const double spinUi = spinToUi(cached_.autoSpin);
+    if (!speedBox_.isBusy() && speedBox_.getValue() != speedUi)
+        speedBox_.setValue(speedUi);
+    if (!inertiaBox_.isBusy() && inertiaBox_.getValue() != inertiaUi)
+        inertiaBox_.setValue(inertiaUi);
+    if (!spinBox_.isBusy() && spinBox_.getValue() != spinUi)
+        spinBox_.setValue(spinUi);
 }
 
 } // namespace bimbieras

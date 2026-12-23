@@ -99,6 +99,14 @@ Note stack (E2) · Matrix (E2/E4) · ValueBox (E4) · Repaint cost / ValueBox & 
   - **Keep internal engine representation clean (physical units).** 0–100 UI scale is **optional, UI-only** (MorphPanel ValueBox mapping); may be deferred.
   - **Bump .flp v5** (decision 1): no migration; v1–v4 → default via existing version check; update clamps + tests. Overrides D9 defaults — record in GRILLING.
 - **Verify:** `build\BimbierasTests.exe` (no wall-stick at max inertia, curved spin path, v5 serialization + legacy refusal); `BimbierasPreview.exe` auto strip; manual FL 2026 feel + CPU.
+- **STATUS 2026-12-23 — ĮGYVENDINTA (laukia vartotojo FL 2026 pojūčio patikros).** `build.bat` žalias, `BimbierasTests.exe` **1921 / 0** (buvo 1903), `BimbierasPreview.exe` → `User/ui-check-r14-4-auto-760.png` + 4 naujos auto juostos gestų patikros (visos `ok`).
+  - **Spin:** `autoSpin` dabar **°/s** (−360…360, default 0) — ištisinis krypties sukimas kas tick'ą (lenkta trajektorija ir tarp atsimušimų; + = kairėn/CCW). Atsimušimas **kietas** — heading glodinimo nebėra, wall-stick neįmanomas.
+  - **Inertia:** `autoInertia` dabar **−1…1** (default 0.5) — po kiekvieno atsimušimo greičio taikinys = `autoSpeed·(1−0.8·inertia)`, taikinys relaksuoja atgal (τ 0.6 s), greitis glid'ina paskui (τ 0.2 s) → laipsniškas decay/growth + atsistatymas po **kiekvieno** smūgio; ribota [0.2, 1.8]× → nelimpa net prie ±1. Nauja transient būsena `ballSpeed_/ballSpeedTarget_` (seed: init / `.flp` load / Auto ON).
+  - **0–100 UI (įgyvendinta, ne atidėta):** MorphPanel ValueBox range'ai 0–100 / −100…100; mapping'as **tik UI** (`speedToUi/uiToSpeed` eksponentinis 0.05–2 u/s, `spinToUi/uiToSpin` eksponentinis ±360 °/s, Inertia tiesinis). Variklis/serializacija fizikiniuose vienetuose.
+  - **v5:** `kStateVersion = 5`, clamp'ai atnaujinti, **v1–v4 → default** (testas išplėstas), migracijų nėra. D9 semantika perrašyta — įrašyta `GRILLING.md` „#4".
+  - **Neliesta:** #8 emisija, D3 freeze, real-time keliai, standby fast path, 8 locked punktai.
+  - **Liko vartotojui:** `install-admin.bat` (UAC — deploy elevacija sesijoje užblokuota politikos) + FL 2026 patikra (checklist „Kamuoliukas (E2/E4 + #4)" + „.flp v5 (#4)"). Po patvirtinimo — issue #4 uždarymas (`"C:\Program Files\GitHub CLI\gh.exe" issue close 4`).
+  - **Testų spąstas (įrašytas GRILLING):** 6 `Engine` ant steko viename teste = stack overflow (`Engine` ≈ 168 KB dėl `kCommandRingSize = 512`) — scenarijai pernaudoja variklį per `init()`.
 
 ### #7 — Smooth Free/Matrix/Auto mode transitions — P1
 - **Tier:** `qwen4-max (high)` — behavior redesign in the morph/glide path (scope narrowed by decision 5).
@@ -159,7 +167,7 @@ Note stack (E2) · Matrix (E2/E4) · ValueBox (E4) · Repaint cost / ValueBox & 
 
 1. **#9** (P0, high) — PluginEditor/Bridge resize path.
 2. **#8** (P0, medium) — engine emission semantics + Bridge dead-E1 removal (after #9 on BimbierasPlugin.cpp).
-3. Engine batch, sequential: **#2 + #3 together** (medium) → **#7** (high) → **#4** (high, lands the v5 bump).
+3. Engine batch, sequential: **#2 + #3 together** (medium) → **#7** (high) → ~~**#4**~~ (high, v5 bump) — **#4 ĮGYVENDINTAS 2026-12-23 vartotojo prašymu, aplenkiant #2/#3/#7** (laukia FL patikros).
 4. **#6** (medium, CurveEditor) — **#5 UŽDARYTAS 2026-12-23** (FL patikta + R13 krašto juosta), todėl #6 dabar laisvas.
 5. **#1** quick scale fix (medium, Theme.h) — **parallel-safe at any point**; full editor deferred.
 
@@ -185,7 +193,7 @@ All rev-1 clarifying questions are **resolved** by the finalized decisions above
 
 ## Closing action item
 
-- [ ] During execution: mark the **8 still-locked** passed items `[x]` in `README.md` (Note stack, Matrix, ValueBox, Repaint kaina, RMB meniu, A1–A60, Load A/B armed, Mojibake/HiDPI/„Last:"/Patcher Events/standby). **.flp item:** re-verify **v5** save/reload (+ v1–v4 → default) after the #4 bump, then mark `[x]` (v4 pass superseded). Remaining unchecked map: Tema/logo→#1, Resize→#9, LED+freeze→#8, Kreivė+presetai→#6 (#5 UŽDARYTAS 2026-12-23), Kamuoliukas→#4, Smoothing→#7, .flp→v5 re-test. **README not edited in this planning pass.**
+- [x] During execution: mark the **8 still-locked** passed items `[x]` in `README.md` (Note stack, Matrix, ValueBox, Repaint kaina, RMB meniu, A1–A60, Load A/B armed, Mojibake/HiDPI/„Last:"/Patcher Events/standby) — **DONE 2026-12-23 (#4 sesija)**. **.flp item:** re-verify **v5** save/reload (+ v1–v4 → default) after the #4 bump, then mark `[x]` (v4 pass superseded) — **laukia vartotojo FL patikros**. Remaining unchecked map: Tema/logo→#1, Resize→#9 (uždarytas su priimtais trūkumais), LED+freeze→#8, Kamuoliukas→#4 (įgyvendintas, laukia FL), Smoothing→#7, .flp→v5 re-test.
 
 ## Tooling note (model selection)
 

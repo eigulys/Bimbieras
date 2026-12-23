@@ -118,9 +118,12 @@ private:
     std::atomic<uint32_t> noteOnRead_ { 0 };
     std::atomic<uint64_t> noteOffMask_[2] = {};
 
-    // Autonomous X/Y cursor (D9): transient physics, driven from tick().
+    // Autonomous X/Y cursor (D9/#4): transient physics, driven from tick().
+    // ballSpeed_ glides after ballSpeedTarget_; a wall bounce retargets it
+    // (autoInertia swing) and both relax back to autoSpeed.
     float ballX_ = 0.5f, ballY_ = 0.5f;
     float ballDirX_ = 1.f, ballDirY_ = 0.f;
+    float ballSpeed_ = 0.25f, ballSpeedTarget_ = 0.25f;
 
     // SPSC command ring (GUI -> audio)
     Command ring_[kCommandRingSize];

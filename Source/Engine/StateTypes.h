@@ -38,11 +38,12 @@ struct Settings {
     bool  gridSnap      = true;  // stage 2d
     int   morphView     = 0;     // 0 = free X/Y placement, 1 = fixed 5x5 matrix
 
-    // Autonomous X/Y cursor (round 9, D9) - transient physics lives in Engine.
+    // Autonomous X/Y cursor (round 9 D9, redesigned by #4) - transient physics
+    // lives in Engine. Physical units here; the UI shows a 0-100 scale.
     bool  autoMorphOn = false;
     float autoSpeed   = 0.25f;   // units/second, 0.05..2
-    float autoInertia = 0.5f;    // 0..1 direction smoothing (0 = hard bounce)
-    float autoSpin    = 0.f;     // -180..180 degrees added per bounce
+    float autoInertia = 0.5f;    // -1..1 post-bounce speed swing (+ decays, - grows)
+    float autoSpin    = 0.f;     // -360..360 deg/second continuous turn rate
 };
 
 // Full plugin state. POD, fixed arrays — the audio thread owns this copy;

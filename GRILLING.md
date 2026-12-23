@@ -735,6 +735,32 @@ Klikas vertikalioje krašto juostoje **grobia artimiausią galą** ir tempia jo 
 - `BimbierasPreview.exe` tapo **gestų regresija**: 7 patikros (`left square on the floor -> top`, `right square on the wall -> floor`, `left strip -> floor`, `right strip -> ceiling`, `click mid-plot adds`, `interior dragged to the wall`, `double-click deletes interior`) — visos `ok`, klaida grąžina nefailų skaičių exit code'u. Asertai lygina **variklio** būseną po gesto, ne tik editoriaus lokalią.
 - **BAIGTA 2026-12-23:** FL 2026 pakartotina patikra praėjo sėkmingai — klikas į vertikalų plotės kraštą (ne į kvadratėlį) pradeda to galo tempimą. Deploy patvirtintas: FL'e `Bimbieras_x64.dll` 20:11, `fc /b` su `build\dist` — no differences. GitHub issue **#5 uždarytas** su statuso komentaru (`https://github.com/eigulys/Bimbieras/issues/5#issuecomment-8003834437`).
 
+# ISSUE_PLAN vykdymas — #4 Spin/Inertia redesign + v5 (2026-12-23)
+
+## Sprendimai (ISSUE_PLAN rev 2, vartotojo užfiksuoti)
+
+- Remiamasi **atnaujintu GitHub issue #4 tekstu** (senas checklist užrašas „bounce neveikia" pasenęs — atsimušimai veikia, blogos buvo Spin/Inertia semantikos).
+- **Spin** = ištisinis lenktos trajektorijos formavimas (log/eksponentinės formos posūkio greitis, ± kryptis), ne tik pasukimas atsimušimo metu.
+- **Inertia** = fizikinis greičio decay/growth **po kiekvieno atsimušimo** (± reikšmės); prie sienos **niekada nelimpa** (senas bug'as: krypties glodinimas ties 1 → wall-stick).
+- **0–100 UI skalė** — UI-only (variklis laiko fizikinius vienetus); issue jos prašo, todėl įgyvendinta iškart.
+- **`.flp v5`** (D6 v4 lock'as atšauktas rev 2 sprendimu 1): neišleistas prototipas, migracijų nėra, v1–v4 → default per esamą version check. **D9 semantika perrašyta** (skaičiai-default'ai tie patys: Speed 0.25, Inertia 0.5, Spin 0).
+
+## Vykdymo sprendimai (be vartotojo įsikišimo)
+
+- **Variklio vienetai:** `autoSpin` = **°/s** (−360…360, ištisinis krypties sukimas kas tick'ą; + = CCW/kairėn), `autoInertia` = **−1…1** bedimensis swing'as, `autoSpeed` lieka 0.05–2 u/s.
+- **Inertia modelis:** atsimušimas perstato greičio taikinį į `autoSpeed·(1−0.8·inertia)`; taikinys relaksuoja atgal į bazinį greitį (τ 0.6 s), faktinis greitis glid'ina paskui taikinį (τ 0.2 s) → po **kiekvieno** atsimušimo matomas laipsniškas sulėtėjimas/pagreitėjimas ir atsistatymas. Swing'as matematiškai ribotas [0.2, 1.8]× bazinio greičio → maksimumas nelimpa; atsimušimas **kietas** (krypties komponentės atspindys, jokio heading glodinimo).
+- **UI mapping'as (tik MorphPanel):** Speed 0–100 → `0.05·40^(u/100)` (eksponentinis, smulkus valdymas lėtame gale; default 0.25 ≈ 44), Spin −100…100 → `±360·(e^(3|u|/100)−1)/(e³−1)` (eksponentinis; 25 °/s ≈ 28), Inertia −100…100 → tiesinis ±1. ValueBox range'ai 0–100 / −100–100, sens 0.5/px, precision 0.
+- **Greičio būsena** `ballSpeed_/ballSpeedTarget_` seed'inama iš `autoSpeed` `init()`, `.flp` perėmime ir Auto įjungime; nustatymų keitimas veikiant prisitaiko glid'u (be šuolio).
+- **Testų steko spąstas:** `Engine` ≈ 168 KB (`kCommandRingSize = 512`), 6 varikliai viename teste viršijo 1 MB steką (0xC00000FD) — spin/inertia scenarijai **pernaudoja tą patį `Engine` per `init()`** (pilnas atstatymas).
+
+## #4 rezultatas (2026-12-23) — ĮGYVENDINTA (laukia vartotojo FL 2026 pojūčio patikros)
+
+- `build.bat` žalias; `BimbierasTests.exe` **1921 / 0** (buvo 1903): `testAutoBall` perrašytas — pastovus greitis be inertia, **kreivumas be atsimušimo** (90 °/s @ 0.25 u/s → 45° per 0.5 s, ± kryptis), **+1 dip'as ir atsistatymas** (min žingsnis < 0.8×, vėlyvas > 0.85× bazinio), **−1 boost'as** (> 1.1×), **20 s @ speed 2 / inertia 1: ≥15 atsimušimų, juda pabaigoje** (nelimpa), clamp'ai (inertia ±2 → ±1, spin −900 → −360), Matrix/standby/drag regresijos lieka. `testSerialization` — v5 antraštė + neigiamos inercijos roundtrip; `testLegacyVersionsRefused` — **v1–v4** → default.
+- `BimbierasPreview.exe` — **`User/ui-check-r14-4-auto-760.png`** (auto juosta rodo 56/60/28 vietoj 0.40/0.60/25) + **4 naujos gestų patikros** (`probeAutoScale`): 0–100 atvaizdavimas iš variklio fizikinių vienetų ir ValueBox drag'ų rašymas atgal į variklį (spin +20 ui → 60.75 °/s, speed −10 ui → 0.2728 u/s, inertia −30 ui → 0.3) — visos `ok`; kreivės gestai (7) irgi `ok`.
+- **Serializacija v5:** `kStateVersion = 5`, `treeToState` clamp'ai inertia −1…1 / spin −360…360; v4 failai atmetami → default (jokios migracijos).
+- **Nepaliesta:** emisijos sutartis (#8), D3 freeze, real-time keliai, standby fast path (Auto OFF = jokių papildomų tick'ų), likę 8 locked checklist punktai.
+- **Liko vartotojui:** `install-admin.bat` (UAC — DLL FL'e dar senas) + FL 2026 pojūčio patikra (checklist „Kamuoliukas" + „.flp v5"): Spin lenkia tarp atsimušimų, Inertia ± swing'as, nelimpa prie ±100, 0–100 laukai, v5 save/reload. Po patvirtinimo — issue #4 uždarymas.
+
 
 
 

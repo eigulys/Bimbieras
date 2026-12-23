@@ -1,6 +1,6 @@
 // Bimbieras engine unit tests — no FL Studio, no GUI (Q17).
 // Round 9 (PLAN.md E2): 12 fixed assignment rows with LED masks, freeze
-// semantics, note stack, matrix instant recall, autonomous cursor, v4 state.
+// semantics, note stack, matrix instant recall, autonomous cursor (#4), v5 state.
 #include "Engine/Engine.h"
 #include "Engine/Curve.h"
 #include "State/Persistence.h"
@@ -1284,8 +1284,9 @@ static void testArmedScene()
     CHECK(e.sceneA() == 2);
 }
 
-// D9: autonomous X/Y cursor - straight flight, bounce inside [0,1], spin bends
-// the heading, inertia smooths it, clamps hold, standby stays free when OFF.
+// D9/#4: autonomous X/Y cursor - continuous curved flight (spin = deg/s turn
+// rate), hard bounces inside [0,1], inertia swings the speed after each bounce
+// (+ decays, - grows) without ever sticking, clamps hold, standby free when OFF.
 static void testAutoBall()
 {
     State st = makeDefaultState();
@@ -1302,7 +1303,7 @@ static void testAutoBall()
     st.morphX = 0.5f; st.morphY = 0.5f;
     st.settings.smoothingMs = 0.f;
 
-    // straight horizontal flight with hard bounces, spin 0
+    // straight horizontal flight with hard bounces, spin 0, inertia 0
     Engine e;
     Settings a = st.settings;
     a.autoMorphOn = true;
@@ -1314,6 +1315,7 @@ static void testAutoBall()
     const float x0 = e.morphX();
     for (int i = 0; i < 200; ++i) e.tick(0.001f);
     CHECK(e.morphX() > x0);                        // it moves
+    CHECK(approx(e.morphX() - x0, 0.2f, 1e-3f));   // constant speed: 1 u/s * 0.2 s
     bool hitWall = false;
     for (int i = 0; i < 3000; ++i) {
         e.tick(0.001f);
@@ -1334,30 +1336,113 @@ static void testAutoBall()
     e.readMirror(s, outs);
     CHECK(outs[0] >= 0.f && outs[0] <= 1.f);
 
-    // spin 90 deg rotates the heading on the bounce -> the path leaves the axis
+    // #4: spin is a continuous turn rate - the path curves WITHOUT any bounce.
+    // 90 deg/s at 0.25 u/s for 0.5 s turns the heading 45 deg (radius ~0.16):
+    // still inside the field, off the y=0.5 axis, shorter x than straight flight.
     Settings spin = a;
+    spin.autoSpeed = 0.25f;
     spin.autoSpin = 90.f;
     Engine es;
     st.settings = spin;
     es.init(st);
-    for (int i = 0; i < 2000; ++i) es.tick(0.001f);
-    CHECK(std::fabs(es.morphY() - 0.5f) > 1e-3f);
+    for (int i = 0; i < 500; ++i) es.tick(0.001f);
+    CHECK(es.morphY() > 0.53f);                    // positive spin bends up (CCW)
+    CHECK(es.morphX() > 0.55f && es.morphX() < 0.62f);
+    Settings spinNeg = spin;
+    spinNeg.autoSpin = -90.f;
+    st.settings = spinNeg;
+    es.init(st);                                   // init() = full reset, reuse the engine
+    for (int i = 0; i < 500; ++i) es.tick(0.001f);
+    CHECK(es.morphY() < 0.47f);                    // negative bends the other way
 
-    // clamps: speed 0.05..2, inertia 0..1, spin -180..180
+    // #4: inertia +1 - after the bounce the speed gradually decays, then
+    // recovers towards autoSpeed. Speed 0.5: first bounce at t=1 s, the next
+    // wall is still >1 s away, so the dip and the recovery are both observable.
+    Settings heavy = a;
+    heavy.autoSpeed = 0.5f;
+    heavy.autoInertia = 1.f;
+    st.settings = heavy;
+    es.init(st);
+    float minStep = 1.f, lateStep = 0.f, prevX = es.morphX();
+    bool wallReached = false;
+    for (int i = 0; i < 3000; ++i) {
+        es.tick(0.001f);
+        const float x = es.morphX();
+        const float step = std::fabs(x - prevX);
+        prevX = x;
+        if (x >= 0.999f) wallReached = true;
+        if (wallReached && i >= 1000 && i <= 2400 && x < 0.999f && step < minStep)
+            minStep = step;                        // off-wall ticks only: the clamp
+        if (i >= 2600) lateStep = step;            // tick itself is a truncated step
+    }
+    CHECK(wallReached);
+    CHECK(minStep < 0.8f * 0.5f * 0.001f);         // visible gradual decay
+    CHECK(lateStep > 0.85f * 0.5f * 0.001f);       // speed recovers
+
+    // #4: inertia -1 - the bounce gradually speeds the cursor up instead.
+    Settings lively = heavy;
+    lively.autoInertia = -1.f;
+    st.settings = lively;
+    es.init(st);
+    float maxStep = 0.f;
+    prevX = es.morphX();
+    wallReached = false;
+    for (int i = 0; i < 3000; ++i) {
+        es.tick(0.001f);
+        const float x = es.morphX();
+        const float step = std::fabs(x - prevX);
+        prevX = x;
+        if (x >= 0.999f) wallReached = true;
+        if (wallReached && i >= 1000 && i <= 2400 && step > maxStep)
+            maxStep = step;
+    }
+    CHECK(wallReached);
+    CHECK(maxStep > 1.1f * 0.5f * 0.001f);         // visible gradual growth
+
+    // #4: at max inertia the cursor NEVER sticks - 20 s of flight at speed 2
+    // keeps bouncing and still moves at the end.
+    st.settings = heavy;
+    st.settings.autoSpeed = 2.f;
+    es.init(st);
+    int bounces = 0;
+    bool atWall = false;
+    prevX = es.morphX();
+    float lastStep = 0.f, minX = 1.f, maxX = 0.f;
+    for (int i = 0; i < 20000; ++i) {
+        es.tick(0.001f);
+        const float x = es.morphX();
+        lastStep = std::fabs(x - prevX);
+        prevX = x;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        const bool wall = x <= 0.001f || x >= 0.999f;
+        if (wall && !atWall) ++bounces;
+        atWall = wall;
+    }
+    CHECK(minX >= -1e-5f && maxX <= 1.00001f);
+    CHECK(bounces >= 15);
+    CHECK(lastStep > 0.2f * 2.f * 0.001f);         // still cruising, not stuck
+
+    // clamps: speed 0.05..2, inertia -1..1, spin -360..360
     Settings soft = a;
     soft.autoInertia = 2.f;      // -> 1
     soft.autoSpeed = 99.f;       // -> 2
-    soft.autoSpin = -900.f;      // -> -180
+    soft.autoSpin = -900.f;      // -> -360
     setSettings(e, soft);
     e.readMirror(s, outs);
     CHECK(approx(s.settings.autoInertia, 1.f));
     CHECK(approx(s.settings.autoSpeed, 2.f));
-    CHECK(approx(s.settings.autoSpin, -180.f));
+    CHECK(approx(s.settings.autoSpin, -360.f));
     for (int i = 0; i < 500; ++i) {
         e.tick(0.002f);
         CHECK(e.morphX() >= -1e-4f && e.morphX() <= 1.0001f);
         CHECK(e.morphY() >= -1e-4f && e.morphY() <= 1.0001f);
     }
+    Settings neg = soft;
+    neg.autoInertia = -2.f;      // -> -1
+    setSettings(e, neg);
+    e.readMirror(s, outs);
+    CHECK(approx(s.settings.autoInertia, -1.f));
 
     // matrix view: the marker moves, macros are not morphed by the cursor (D5)
     Engine em;
@@ -1394,7 +1479,8 @@ static void testAutoBall()
     CHECK(approx(ed.morphY(), 0.12f, 1e-2f));
 }
 
-// v4: LED masks + auto settings roundtrip; min/max are gone for good.
+// v5: LED masks + auto settings roundtrip (physical units, #4); min/max are
+// gone for good.
 static void testSerialization()
 {
     Engine e;
@@ -1418,7 +1504,7 @@ static void testSerialization()
     Settings st = cur.settings;
     st.autoMorphOn = true;
     st.autoSpeed = 0.8f;
-    st.autoInertia = 0.3f;
+    st.autoInertia = -0.6f;
     st.autoSpin = -45.f;
     setSettings(e, st);
     e.tick(0.001f);
@@ -1426,6 +1512,7 @@ static void testSerialization()
     State s; float outs[kMaxOuts];
     CHECK(e.readMirror(s, outs));
     const auto tree = persistence::stateToTree(s);
+    CHECK(static_cast<int>(tree.getProperty("version", 0)) == persistence::kStateVersion);
     State loaded;
     CHECK(persistence::treeToState(tree, loaded));
     CHECK(loaded.macroActive == s.macroActive);
@@ -1449,7 +1536,7 @@ static void testSerialization()
     CHECK(loaded.settings.gridSnap == true);
     CHECK(loaded.settings.autoMorphOn);
     CHECK(approx(loaded.settings.autoSpeed, 0.8f));
-    CHECK(approx(loaded.settings.autoInertia, 0.3f));
+    CHECK(approx(loaded.settings.autoInertia, -0.6f));
     CHECK(approx(loaded.settings.autoSpin, -45.f));
     CHECK(approx(loaded.morphX, s.morphX));
     CHECK(approx(loaded.morphY, s.morphY));
@@ -1466,11 +1553,11 @@ static void testSerialization()
     CHECK(!persistence::treeToState(bad, untouched));
 }
 
-// D6: v1-v3 files carry no v4 semantics -> refused, caller keeps defaults.
+// D6/#4: v1-v4 files carry pre-v5 semantics -> refused, caller keeps defaults.
 static void testLegacyVersionsRefused()
 {
     State out = makeDefaultState();
-    for (int v = 1; v <= 3; ++v) {
+    for (int v = 1; v <= 4; ++v) {
         juce::ValueTree old("Bimbieras");
         old.setProperty("version", v, nullptr);
         juce::ValueTree macros("Macros");
@@ -1500,11 +1587,11 @@ static void testLegacyVersionsRefused()
     CHECK(!persistence::treeToState(empty, out));
     CHECK(!persistence::treeToState(juce::ValueTree("Other"), out));
 
-    // v4 without optional children still loads the defaults around them
-    juce::ValueTree v4("Bimbieras");
-    v4.setProperty("version", persistence::kStateVersion, nullptr);
+    // v5 without optional children still loads the defaults around them
+    juce::ValueTree v5("Bimbieras");
+    v5.setProperty("version", persistence::kStateVersion, nullptr);
     State partial;
-    CHECK(persistence::treeToState(v4, partial));
+    CHECK(persistence::treeToState(v5, partial));
     CHECK(partial.assignCount[0] == kMaxAssignments);
     CHECK(partial.outActive == lowMask<uint64_t>(kInitialOuts));
     CHECK(partial.settings.autoMorphOn == false);
