@@ -599,7 +599,7 @@ Vartotojo FL 2026 testai su `BIMBIERAS_REASSERT=1` build'u:
 - **Channel rack:** rankiškai pajudinus link'o target knob'ą, taikinys nustoja sekti macro ir **reassert nepadeda** (kas 250 ms siunčiamas `OnControllerChanged` ignoruojamas). Link'as „Assignment to controller" lange lieka matomas; **nieko nekeitus paspaudus „Apply" ryšys atsistato**.
 - **Patcher:** tas pats build'as veikia — target per ≤250 ms grįžta į macro poziciją.
 
-Įrodyta: kaltas ne įskiepio event'ų kelias, o FL channel rack link manageriaus „manual override" būsena. SDK neturi link perarmavimo API (`SDK-RESEARCH*` + `fp_plugclass.h`: tik `FHD_KillIntCtrl`), todėl fix'o plugin'e nėra. **Sprendimas:** toggle'ai grąžinti į 0 (kodas lieka diagnostikai), riba aprašyta `README.md` („Žinoma FL riba") su workaround'ais: Patcher, nejudinti pririštų knob'ų rankiai, arba per-Apply link'e.
+Įrodyta: kaltas ne įskiepio event'ų kelias, o FL channel rack link manageriaus „manual override" būsena. SDK neturi link perarmavimo API (`SDK-RESEARCH*` + `fp_plugclass.h`: tik `FHD_KillIntCtrl`), todėl fix'o plugin'e nėra. **Sprendimas:** toggle'ai grąžinti į 0 (kodas lieka diagnostikai), riba aprašyta `README.md` („Žinoma FL riba") su workaround'ais: Patcher, nejudinti pririštų knob'ų rankiai, arba per-Apply link'e. **(Atnaujinta 2026-12-23 #8 metu: „kodas lieka diagnostikai" nebegalioja `BIMBIERAS_REASSERT` daliai — persiuntimo kilpa ištrinta; `BIMBIERAS_DEBUG_LOG`/`BIM_LOG` palikti. Žr. „ISSUE_PLAN vykdymas — #8".)**
 
 ## E2 rezultatas (2026-12-15) — engine + v4 ĮGYVENDINTA
 

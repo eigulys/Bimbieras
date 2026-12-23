@@ -199,7 +199,7 @@ Failai: `Source/UI/Theme.h`, `PluginEditor.h/.cpp`, `OutPanel` pozicija, `CMakeL
 2. Vartotojas deploy'ina (`install-admin.bat`, UAC) ir atlieka **FL checklist**:
    - Tema/knob'ai/LED pagal mockup; logo matomas.
    - Resize abiem kryptim: **jokių tuščių zonų**, vaizdas neiškraipytas.
-   - Macro LED (M1/M2 default), eilučių LED; freeze: deaktyvavus vienintelę eilutę target **nejuda**, įjungus — šoka į esamą reikšmę.
+   - Macro LED (M1/M2 default), eilučių LED; freeze: deaktyvavus vienintelę eilutę target **nejuda**, įjungus — šoka į esamą reikšmę. **(Priimimo kriterijus pakeistas #8, 2026-12-23: įjungus taikinys **nešoka** — reikšmė perimama tyliai, juda tik iš realaus pokyčio; žr. `README.md` „Emisijos taisyklė (#8)".)**
    - Note stack: ilga nata + trumpa greita nata → greitas šuolis; trumpai pasibaigus — grįžtama į ilgosios snapshotą jos laiku; velocity ON/OFF.
    - Matrix: click instant; Free→Matrix→Free macro pozicija nekinta; žymeklio nėra Matrix.
    - Kreivė: galinių taškų Y drag → invertavimas be šuolių; miniatiūra sutampa; presetai Save/Apply kitame macro; ≥99 cap.

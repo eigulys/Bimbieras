@@ -93,7 +93,7 @@ Tada FL Studio: **Options → Manage plugins → Find plugins** (su „Verify pl
 FL 2026 **channel rack**'e, kai po „Link to controller" į Bimbieras point'ą (A1…A60) **rankiai pajudini patį taikinio knob'ą**, taikinys nustoja sekti macro: link'as meniu vis dar rodomas, bet nieko nebeveikia, kol link'as neatnaujintas (*Assignment to controller* → „Apply") arba projektas neužkrautas. Tai FL globalaus link manageriaus „manual override" būsena — **ne įskiepio klaida**:
 
 - Tas pats builds **Patcher'yje** veikia normaliai (po rankinio tweak'io target vėl sujudą kitu macro judesiu).
-- Diagnostika (E1) patvirtino, kad įskiepis siunčia `OnControllerChanged` toliau, ir net periodinis persiuntimas kas 250 ms channel rack'e nepadeda; SDK neturi API link'ui perarmuoti.
+- Diagnostika (E1) patvirtino, kad įskiepis siunčia `OnControllerChanged` toliau, ir net periodinis persiuntimas kas 250 ms channel rack'e nepadeda (tas eksperimentinis `BIMBIERAS_REASSERT` kodas **ištrintas 2026-12-23** vykdant #8 — bandymo kartoti nebereikia); SDK neturi API link'ui perarmuoti.
 
 **Workaround:** laikyk taikinius **Patcher'yje**, kur valdai parametrus knob'ais, arba channel rack'e nepajudink pririštų knob'ų rankiai (koreguok per Bimbieras macro / kreivės galinius taškus); jei jau pajudinai — atidaryk link'ą ir paspausk „Apply."
 
