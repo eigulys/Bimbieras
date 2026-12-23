@@ -759,7 +759,31 @@ Klikas vertikalioje krašto juostoje **grobia artimiausią galą** ir tempia jo 
 - `BimbierasPreview.exe` — **`User/ui-check-r14-4-auto-760.png`** (auto juosta rodo 56/60/28 vietoj 0.40/0.60/25) + **4 naujos gestų patikros** (`probeAutoScale`): 0–100 atvaizdavimas iš variklio fizikinių vienetų ir ValueBox drag'ų rašymas atgal į variklį (spin +20 ui → 60.75 °/s, speed −10 ui → 0.2728 u/s, inertia −30 ui → 0.3) — visos `ok`; kreivės gestai (7) irgi `ok`.
 - **Serializacija v5:** `kStateVersion = 5`, `treeToState` clamp'ai inertia −1…1 / spin −360…360; v4 failai atmetami → default (jokios migracijos).
 - **Nepaliesta:** emisijos sutartis (#8), D3 freeze, real-time keliai, standby fast path (Auto OFF = jokių papildomų tick'ų), likę 8 locked checklist punktai.
-- **Liko vartotojui:** `install-admin.bat` (UAC — DLL FL'e dar senas) + FL 2026 pojūčio patikra (checklist „Kamuoliukas" + „.flp v5"): Spin lenkia tarp atsimušimų, Inertia ± swing'as, nelimpa prie ±100, 0–100 laukai, v5 save/reload. Po patvirtinimo — issue #4 uždarymas.
+- **BAIGTA 2026-12-23:** vartotojo FL 2026 patikra sėkminga („viskas veikia"), deploy patvirtintas (`Get-FileHash` — FL'e DLL identiškas `build\dist`). GitHub issue **#4 uždarytas** su statuso komentaru (`issues/4#issuecomment-8005035852`). Checklist „Kamuoliukas" + „.flp v5" pažymėti `[x]`.
+
+# ISSUE_PLAN vykdymas — #7 režimų perjungimų glide'as (2026-12-23)
+
+## Sprendimai (ISSUE_PLAN rev 2, vartotojo užfiksuoti)
+
+- **Scope (sprendimas 5):** glodinami **tik Free↔Matrix vaizdo perjungimai ir Auto on/off**. A/B faderis ir macro rankenėlės lieka griežtai real-time ir bet kurį glide'ą nutraukia. (Issue antraštė mini „AB", bet vartotojo sprendimas 5 faderį iš scope'o išmeta.)
+- **Taikiniai:** Matrix→Free = paviršiaus evaluacija ties esamu žymekliu; Free→Matrix = laiko esamas macro reikšmes (D5 lieka šiai krypčiai); Auto ON Free režime = glide'as, jei macro drive'as keičiasi. **D5 „perjungus vaizdą macro nekinta" perrašomas Matrix→Free krypčiai** (naujesnis vartotojo sprendimas).
+- Glide'as — per `smoothingMs` (0 = instant), smoothstep kaip note morph'as; prasideda nuo **esamų efektyvių** reikšmių (issue reikalavimas).
+
+## Vykdymo sprendimai (be vartotojo įsikišimo)
+
+- **Nauja transient būsena** `modeGlideActive_/From_[10]/To_[10]/Elapsed_/Duration_` — atskira nuo note morph'o (abi pusės viena kitą atšaukia starto metu; note morph'as ir recall perima **be šuolio** nuo esamų reikšmių, tiesioginiai rašymai — **su šuoliu į taikinį** kaip `cancelMorphGlide`).
+- **Auto kamuoliukas palaukia** ties žymekliu, kol glide'as veikia (`tickAutoBall` praleidžiamas) — kitaip glide'o pabaigoje kamuoliukas būtų nuskridęs ir įvyktų šuolis. Jei macro jau ties taikiniu (`maxDelta < kSmoothEps`), glide'as praleidžiamas ir kamuoliukas startuoja iškart.
+- **Auto OFF glide'o nesukelia** (drive'as tampa „hold", taikinys = esamos reikšmės); Auto ON Matrix režime irgi ne (D5 — juda tik žymeklis).
+- **Tiesioginis valdymas nutraukia:** macro/fader/scenos input'ai (`cancelModeGlide` šalia `cancelMorphGlide`), žymeklio drag'as, `applyFader` (padengia SetFaderAB + armed note kelią), struktūriniai snapshotų edit'ai (Add/Remove/SetSnapshotPos — deactivate + instant evaluate). `FPD_Flush` ir `.flp` load atstato.
+- `evaluateSurface()` refactor'inta į `surfaceValues(x, y, out[]) const` — taikinio skaičiavimas be rašymo į būseną.
+- **Testų spąstai (R14):** Delaunay kvadrato centras yra ant įstrižainės → evaluacija lygi kampos reikšmei (ne bilinearinei); parkavimo cursor glide'as (one-pole, tau 500 ms) per 600 ms dar nebūdingęs ir Matrix'e toliau vertintų matricos paviršių → testas parkuoja su smoothing 0, tada įjungia 500 ms.
+
+## #7 rezultatas (2026-12-23) — ĮGYVENDINTA (laukia vartotojo FL 2026 patikros)
+
+- `build.bat` žalias; `BimbierasTests.exe` **1978 / 0** (buvo 1921). Nauja `testModeTransitionGlide`: Matrix→Free glide'as (startas ≈ esama reikšmė, vidurys ~pusė, nusistovi ties paviršiumi), smoothing 0 = instant, Free→Matrix hold, knob/fader takeover mid-glide, note morph handoff, Auto ON glide'as + kamuoliuko laukimas + startas be delay kai jau ties taikiniu, Auto OFF hold, Auto ON Matrix = tik žymeklis. `testMatrixView` atnaujintas pagal naują Matrix→Free semantiką (glide'as + taikinio sutapimas su instant).
+- `BimbierasPreview.exe` — visos 11 gestų patikrų `ok` (UI nepaliesta, naujų PNG nereikia).
+- **Nepaliesta:** serializacija (transient, `kStateVersion = 5`), #8 emisija, D3 freeze, standby fast path (glide'as = work, konvergavęs = standby), real-time macro/fader baseline.
+- **Liko vartotojui:** `install-admin.bat` (UAC) + FL 2026 patikra (checklist „Smoothing + režimų perjungimai (#7)"): Matrix→Free ir Auto ON su 500–3000 ms be šuolio, rankenėlės/faderis instant. Po patvirtinimo — issue #7 uždarymas.
 
 
 

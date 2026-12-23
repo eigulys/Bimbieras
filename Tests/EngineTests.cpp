@@ -1177,12 +1177,26 @@ static void testMatrixView()
     CHECK(approx(s.snapshots[0].x, 0.2f));   // free positions untouched
     CHECK(approx(s.snapshots[1].x, 0.8f));
 
-    // switch back to Free: the macro position must NOT jump (D5)
+    // switch back to Free (#7 overrides D5 here): the macros glide from the
+    // held matrix value to the Free surface target at the cursor - no jump.
     const float before = e.macroValue(0);
     s2.morphView = 0;
+    s2.smoothingMs = 500.f;
     setSettings(e, s2);
     e.tick(0.001f);
-    CHECK(approx(e.macroValue(0), before));
+    CHECK(approx(e.macroValue(0), before, 0.02f));   // smoothstep start: barely moved
+    for (int i = 0; i < 600; ++i) e.tick(0.001f);
+    const float converged = e.macroValue(0);
+    CHECK(std::fabs(converged - before) > 0.05f);    // actually transitioned
+    // the glide target equals the instant (smoothing 0) switch value
+    s2.morphView = 1;
+    setSettings(e, s2);
+    e.tick(0.001f);
+    s2.morphView = 0;
+    s2.smoothingMs = 0.f;
+    setSettings(e, s2);
+    e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), converged));
 
     // ... and a snapshot edit in matrix mode never re-evaluates the macros
     s2.morphView = 1;
@@ -1193,6 +1207,160 @@ static void testMatrixView()
     CHECK(e.pushCommand(p));
     e.tick(0.001f);
     CHECK(approx(e.macroValue(0), beforePos));
+}
+
+// #7: Free<->Matrix view switches and Auto ON glide the macros from their
+// current effective values to the new mode's target over smoothingMs; direct
+// macro/fader writes and note morphs take over in real time.
+static void testModeTransitionGlide()
+{
+    Engine e;
+    e.init(makeDefaultState());
+    setupSquareSurface(e);          // only S1 (top-left) = 1, row 0 -> A1
+    State s; float outs[kMaxOuts];
+
+    // park the cursor at an interior point with smoothing OFF (a running
+    // cursor glide would keep evaluating across the view switch). The exact
+    // blend depends on the Delaunay diagonal, so measure it once; the square
+    // centre sits ON the diagonal and would evaluate to a corner value.
+    setSmoothing(e, 0.f);
+    e.setMorphXInput(0.25f);
+    e.setMorphYInput(0.75f);
+    e.tick(0.001f);
+    e.readMirror(s, outs);
+    const float centerVal = outs[0];
+    CHECK(centerVal > 0.05f && centerVal < 0.95f);
+    setSmoothing(e, 500.f);
+    e.readMirror(s, outs);          // pick up smoothing 500 for the switches
+
+    // Free->Matrix holds the macros (D5); recall S2 (all 0) is instant there.
+    Settings ms = s.settings;
+    ms.morphView = 1;
+    setSettings(e, ms);
+    CHECK(approx(e.macroValue(0), centerVal, 1e-3f));
+    Command c = cmd(CmdType::RecallSnapshot);
+    c.a = 1;
+    CHECK(e.pushCommand(c));
+    e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), 0.f));
+
+    // Matrix->Free: glide 0 -> centerVal, smoothstep, lands on the surface target.
+    ms.morphView = 0;
+    setSettings(e, ms);
+    e.tick(0.001f);
+    CHECK(e.macroValue(0) < centerVal * 0.05f);     // barely moved at the start
+    for (int i = 0; i < 250; ++i) e.tick(0.001f);
+    const float mid = e.macroValue(0);
+    CHECK(mid > centerVal * 0.3f && mid < centerVal * 0.7f);   // gliding, not instant
+    for (int i = 0; i < 400; ++i) e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), centerVal, 1e-3f));   // converged
+
+    // smoothing 0: the same switch is instant.
+    ms.morphView = 1;
+    setSettings(e, ms);
+    e.tick(0.001f);
+    CHECK(e.pushCommand(c));                        // recall S2 -> 0
+    e.tick(0.001f);
+    ms.morphView = 0;
+    ms.smoothingMs = 0.f;
+    setSettings(e, ms);
+    e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), centerVal, 1e-3f));
+
+    // knob takeover mid-glide: the direct value wins, the glide is cancelled.
+    ms.smoothingMs = 500.f;
+    ms.morphView = 1;
+    setSettings(e, ms);
+    e.tick(0.001f);
+    CHECK(e.pushCommand(c));
+    e.tick(0.001f);
+    ms.morphView = 0;
+    setSettings(e, ms);                             // glide 0 -> 0.25 starts
+    e.tick(0.001f);
+    e.setMacroInput(0, 0.7f);
+    e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), 0.7f));
+    e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), 0.7f));           // cancelled: value holds
+
+    // fader takeover mid-glide: real-time too (A = S1 = all 1 at fader 0).
+    ms.morphView = 1;
+    setSettings(e, ms);
+    e.tick(0.001f);
+    CHECK(e.pushCommand(c));
+    e.tick(0.001f);
+    ms.morphView = 0;
+    setSettings(e, ms);
+    e.tick(0.001f);
+    e.setFaderInput(0.f);
+    e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), 1.f));
+
+    // note morph takes over from the current effective values (no snap).
+    ms.morphView = 1;
+    setSettings(e, ms);
+    e.tick(0.001f);
+    CHECK(e.pushCommand(c));
+    e.tick(0.001f);
+    ms.morphView = 0;
+    setSettings(e, ms);
+    for (int i = 0; i < 250; ++i) e.tick(0.001f);
+    const float midGlide = e.macroValue(0);
+    CHECK(midGlide > centerVal * 0.3f && midGlide < centerVal * 0.7f);
+    e.triggerNote(60, 100);                         // slot 0 = S1 (1), MorphTime 100 ms
+    e.tick(0.001f);
+    CHECK(e.macroValue(0) >= midGlide && e.macroValue(0) < 1.f);
+    for (int i = 0; i < 150; ++i) e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), 1.f, 1e-3f));
+
+    // Auto ON in Free with macros off the surface: glide, and the ball waits
+    // at the cursor until the transition lands (no jump at the end).
+    e.readMirror(s, outs);
+    Settings as = s.settings;
+    as.autoMorphOn = false;
+    setSettings(e, as);
+    e.setMacroInput(0, 0.9f);
+    e.tick(0.001f);
+    as.autoMorphOn = true;
+    setSettings(e, as);
+    const float xAtOn = e.morphX();
+    e.tick(0.001f);
+    CHECK(approx(e.morphX(), xAtOn, 1e-6f));        // ball waits for the glide
+    CHECK(e.macroValue(0) < 0.9f);                  // gliding towards the surface
+    for (int i = 0; i < 497; ++i) e.tick(0.001f);   // elapsed 499 ms: glide not yet done
+    CHECK(approx(e.macroValue(0), centerVal, 1e-3f));   // landed on the target
+    CHECK(approx(e.morphX(), xAtOn, 1e-6f));        // ball still at the cursor
+    for (int i = 0; i < 100; ++i) e.tick(0.001f);
+    CHECK(std::fabs(e.morphX() - xAtOn) > 1e-4f);   // now it flies
+
+    // Auto ON while already at the surface target: no glide delay.
+    as.autoMorphOn = false;
+    setSettings(e, as);
+    for (int i = 0; i < 100; ++i) e.tick(0.001f);
+    const float xOff = e.morphX();
+    as.autoMorphOn = true;
+    setSettings(e, as);
+    e.tick(0.001f);
+    CHECK(std::fabs(e.morphX() - xOff) > 1e-6f);    // ball starts at once
+
+    // Auto OFF: no glide, the macros hold.
+    as.autoMorphOn = false;
+    setSettings(e, as);
+    const float held = e.macroValue(0);
+    for (int i = 0; i < 100; ++i) e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), held));
+
+    // Auto ON in Matrix: the marker moves, the macros are untouched (D5).
+    e.readMirror(s, outs);
+    Settings mx = s.settings;
+    mx.morphView = 1;
+    mx.autoMorphOn = true;
+    setSettings(e, mx);
+    const float mBefore = e.macroValue(0);
+    const float xBefore = e.morphX();
+    for (int i = 0; i < 200; ++i) e.tick(0.001f);
+    CHECK(approx(e.macroValue(0), mBefore));
+    CHECK(std::fabs(e.morphX() - xBefore) > 1e-4f);   // the marker still moves
 }
 
 // D5: matrix recall is instant (no MorphTime morph).
@@ -1759,6 +1927,7 @@ int main()
     testOut60();
     testOutCount();
     testMatrixView();
+    testModeTransitionGlide();
     testMatrixInstantRecall();
     testArmedScene();
     testAutoBall();

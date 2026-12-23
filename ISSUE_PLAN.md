@@ -99,7 +99,7 @@ Note stack (E2) · Matrix (E2/E4) · ValueBox (E4) · Repaint cost / ValueBox & 
   - **Keep internal engine representation clean (physical units).** 0–100 UI scale is **optional, UI-only** (MorphPanel ValueBox mapping); may be deferred.
   - **Bump .flp v5** (decision 1): no migration; v1–v4 → default via existing version check; update clamps + tests. Overrides D9 defaults — record in GRILLING.
 - **Verify:** `build\BimbierasTests.exe` (no wall-stick at max inertia, curved spin path, v5 serialization + legacy refusal); `BimbierasPreview.exe` auto strip; manual FL 2026 feel + CPU.
-- **STATUS 2026-12-23 — ĮGYVENDINTA (laukia vartotojo FL 2026 pojūčio patikros).** `build.bat` žalias, `BimbierasTests.exe` **1921 / 0** (buvo 1903), `BimbierasPreview.exe` → `User/ui-check-r14-4-auto-760.png` + 4 naujos auto juostos gestų patikros (visos `ok`).
+- **STATUS 2026-12-23 — ✅ UŽDARYTA (FL 2026 patikra sėkminga, „viskas veikia").** `build.bat` žalias, `BimbierasTests.exe` **1921 / 0** (buvo 1903), `BimbierasPreview.exe` → `User/ui-check-r14-4-auto-760.png` + 4 naujos auto juostos gestų patikros (visos `ok`). Deploy patvirtintas (`Get-FileHash` identiškas), GitHub issue **#4 uždarytas** su statuso komentaru (`issues/4#issuecomment-8005035852`), commit `cb43503`. Checklist „Kamuoliukas" + „.flp v5" `[x]`.
   - **Spin:** `autoSpin` dabar **°/s** (−360…360, default 0) — ištisinis krypties sukimas kas tick'ą (lenkta trajektorija ir tarp atsimušimų; + = kairėn/CCW). Atsimušimas **kietas** — heading glodinimo nebėra, wall-stick neįmanomas.
   - **Inertia:** `autoInertia` dabar **−1…1** (default 0.5) — po kiekvieno atsimušimo greičio taikinys = `autoSpeed·(1−0.8·inertia)`, taikinys relaksuoja atgal (τ 0.6 s), greitis glid'ina paskui (τ 0.2 s) → laipsniškas decay/growth + atsistatymas po **kiekvieno** smūgio; ribota [0.2, 1.8]× → nelimpa net prie ±1. Nauja transient būsena `ballSpeed_/ballSpeedTarget_` (seed: init / `.flp` load / Auto ON).
   - **0–100 UI (įgyvendinta, ne atidėta):** MorphPanel ValueBox range'ai 0–100 / −100…100; mapping'as **tik UI** (`speedToUi/uiToSpeed` eksponentinis 0.05–2 u/s, `spinToUi/uiToSpin` eksponentinis ±360 °/s, Inertia tiesinis). Variklis/serializacija fizikiniuose vienetuose.
@@ -119,6 +119,14 @@ Note stack (E2) · Matrix (E2/E4) · ValueBox (E4) · Repaint cost / ValueBox & 
   - Direct macro/fader writes cancel instantly (locked real-time baseline preserved).
   - Tests: switch with smoothing>0 glides, with 0 instant; fader/knob takeover cancels.
 - **Verify:** `build\BimbierasTests.exe`; manual FL 2026 — Free↔Matrix + Auto toggle with smoothing 500–3000 ms, no jump; knobs/fader instant.
+- **STATUS 2026-12-23 — ĮGYVENDINTA (laukia vartotojo FL 2026 patikros).** `build.bat` žalias, `BimbierasTests.exe` **1978 / 0** (buvo 1921), preview gestai `ok` (UI nepaliesta).
+  - **Nauja transient** `modeGlideActive_/From_/To_/Elapsed_/Duration_` (`Engine.h`): smoothstep per `smoothingMs` nuo esamų efektyvių macro reikšmių į naujo režimo taikinį; 0 = instant; already-at-target praleidžiamas.
+  - **Taikiniai:** Matrix→Free = `surfaceValues(cursor)` (naujas const helper'is iš `evaluateSurface`); Free→Matrix = hold (D5 lieka); Auto ON Free = glide'as jei drive'as keičiasi; Auto OFF / Auto ON Matrix = be glide'o. **D5 perraštas Matrix→Free krypčiai** (vartotojo sprendimas 5).
+  - **Auto kamuoliukas laukia** ties žymekliu kol glide'as veikia — jokio šuolio pabaigoje; already-at-target → startas iškart.
+  - **Real-time takeover:** macro/fader/scenos input'ai + žymeklio drag'as + `applyFader` → `cancelModeGlide()` (šuolis į taikinį, tada tiesioginė reikšmė laimi); note morph / recall perima **be šuolio** nuo esamų; struktūriniai snapshot edit'ai deactivate + instant evaluate; flush / `.flp` load atstato.
+  - **Testai:** nauja `testModeTransitionGlide` (12 scenarijų), `testMatrixView` atnaujintas. Spąstai įrašyti GRILLING: Delaunay centras ant įstrižainės; parkavimo glide'as turi būti settled prieš perjungimą.
+  - **Neliesta:** serializacija v5 (transient), #8 emisija, D3 freeze, standby fast path.
+  - **Liko vartotojui:** `install-admin.bat` (UAC) + FL 2026 patikra (checklist „Smoothing + režimų perjungimai (#7)"). Po patvirtinimo — issue #7 uždarymas.
 
 ### #2 — Respect morph smoothing for MIDI snapshot triggers in Matrix mode — P1
 - **Tier:** `qwen3.8-flash (medium)`.
@@ -167,7 +175,7 @@ Note stack (E2) · Matrix (E2/E4) · ValueBox (E4) · Repaint cost / ValueBox & 
 
 1. **#9** (P0, high) — PluginEditor/Bridge resize path.
 2. **#8** (P0, medium) — engine emission semantics + Bridge dead-E1 removal (after #9 on BimbierasPlugin.cpp).
-3. Engine batch, sequential: **#2 + #3 together** (medium) → **#7** (high) → ~~**#4**~~ (high, v5 bump) — **#4 ĮGYVENDINTAS 2026-12-23 vartotojo prašymu, aplenkiant #2/#3/#7** (laukia FL patikros).
+3. Engine batch, sequential: **#2 + #3 together** (medium) → ~~**#7**~~ (high) → ~~**#4**~~ (high, v5 bump) — **#4 UŽDARYTAS 2026-12-23** (FL patikta), **#7 ĮGYVENDINTAS 2026-12-23 vartotojo prašymu, aplenkiant #2/#3** (laukia FL patikros).
 4. **#6** (medium, CurveEditor) — **#5 UŽDARYTAS 2026-12-23** (FL patikta + R13 krašto juosta), todėl #6 dabar laisvas.
 5. **#1** quick scale fix (medium, Theme.h) — **parallel-safe at any point**; full editor deferred.
 

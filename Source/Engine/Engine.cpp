@@ -73,6 +73,7 @@ void Engine::init(const State& s)
     morphTargetX_ = s.morphX;
     morphTargetY_ = s.morphY;
     morphGlide_ = false;
+    modeGlideActive_ = false;
     ballX_ = s.morphX;
     ballY_ = s.morphY;
     ballDirX_ = 1.f;
@@ -207,6 +208,7 @@ void Engine::requestFlush()
 
 void Engine::applyFader()
 {
+    cancelModeGlide();   // the fader is real-time: it owns the macros now (#7)
     const bool aOk = state_.aSlot >= 0 && state_.aSlot < kMaxSnapshots
                      && (state_.snapshotActive & (1u << state_.aSlot));
     const bool bOk = state_.bSlot >= 0 && state_.bSlot < kMaxSnapshots
@@ -243,22 +245,70 @@ void Engine::loadScene(bool isA, int slot)
     }
 }
 
-void Engine::evaluateSurface()
+bool Engine::surfaceValues(float x, float y, float out[kMaxMacros]) const
 {
     if (activeCount(state_.snapshotActive) == 0)
-        return;
+        return false;
     int slots[3];
     float w[3];
-    const int n = surface_.evaluate(state_.morphX, state_.morphY, slots, w);
+    const int n = surface_.evaluate(x, y, slots, w);
     if (n == 0)
-        return;
+        return false;
     for (int m = 0; m < kMaxMacros; ++m) {
         float v = 0.f;
         for (int j = 0; j < n; ++j)
             v += w[j] * state_.snapshots[slots[j]].values[m];
-        state_.macros[m] = clamp01(v);
+        out[m] = clamp01(v);
     }
+    return true;
+}
+
+void Engine::evaluateSurface()
+{
+    if (surfaceValues(state_.morphX, state_.morphY, state_.macros))
+        internalMacroMask_.fetch_or(state_.macroActive, std::memory_order_acq_rel);
+}
+
+// #7: mode transition (Matrix->Free view switch, Auto ON in Free). Glides the
+// macros from their current effective values to the surface evaluation at the
+// cursor over smoothingMs; instant when smoothing is 0, skipped when already
+// at the target (so the ball starts without delay). The mode switch owns the
+// macros: a running note morph is dropped.
+void Engine::startModeGlide()
+{
+    float target[kMaxMacros];
+    if (!surfaceValues(state_.morphX, state_.morphY, target))
+        return;
+    float maxDelta = 0.f;
+    for (int m = 0; m < kMaxMacros; ++m) {
+        const float d = std::fabs(target[m] - state_.macros[m]);
+        if (d > maxDelta)
+            maxDelta = d;
+    }
+    if (maxDelta < kSmoothEps)
+        return;
+    noteMorphActive_ = false;
+    if (state_.settings.smoothingMs <= 0.f) {
+        std::memcpy(state_.macros, target, sizeof(state_.macros));
+        internalMacroMask_.fetch_or(state_.macroActive, std::memory_order_acq_rel);
+        return;
+    }
+    std::memcpy(modeGlideFrom_, state_.macros, sizeof(modeGlideFrom_));
+    std::memcpy(modeGlideTo_, target, sizeof(modeGlideTo_));
+    modeGlideElapsed_ = 0.f;
+    modeGlideDuration_ = state_.settings.smoothingMs;
+    modeGlideActive_ = true;
+}
+
+// Real-time takeover (macro knob / fader / scene / cursor drag): finish the
+// transition instantly, then the direct write wins the same tick.
+void Engine::cancelModeGlide()
+{
+    if (!modeGlideActive_)
+        return;
+    std::memcpy(state_.macros, modeGlideTo_, sizeof(state_.macros));
     internalMacroMask_.fetch_or(state_.macroActive, std::memory_order_acq_rel);
+    modeGlideActive_ = false;
 }
 
 // Note-on -> morph into that note's snapshot (D4). Duration: velocity->time
@@ -270,6 +320,7 @@ void Engine::startNoteMorph(int note, int vel)
     if (slot < 0 || slot >= kMaxSnapshots || (state_.snapshotActive & (1u << slot)) == 0)
         return;
     cancelMorphGlide();
+    modeGlideActive_ = false;   // note morph hands over from the current values (#7)
     if (state_.armedScene >= 0) {
         loadScene(state_.armedScene == 0, slot);
         state_.armedScene = -1;
@@ -332,6 +383,7 @@ void Engine::applyCommand(const Command& c)
                 state_.snapshotActive |= 1u << i;
                 std::memcpy(state_.snapshots[i].values, state_.macros, sizeof(state_.macros));
                 surface_.rebuild(state_);
+                modeGlideActive_ = false;   // structural edit re-evaluates instantly (#7)
                 if (state_.settings.morphView == 0)
                     evaluateSurface();   // matrix layout ignores stored x/y (D5)
             }
@@ -346,6 +398,7 @@ void Engine::applyCommand(const Command& c)
                 if (state_.bSlot == i)
                     state_.bSlot = firstActiveSlot(state_.snapshotActive, kMaxSnapshots);
                 surface_.rebuild(state_);
+                modeGlideActive_ = false;   // structural edit re-evaluates instantly (#7)
                 if (state_.settings.morphView == 0)
                     evaluateSurface();
             }
@@ -364,6 +417,7 @@ void Engine::applyCommand(const Command& c)
             const int i = c.a;
             if (i >= 0 && i < kMaxSnapshots && (state_.snapshotActive & (1u << i))) {
                 cancelMorphGlide();
+                modeGlideActive_ = false;   // recall hands over from current values (#7)
                 std::memcpy(noteMorphFrom_, state_.macros, sizeof(noteMorphFrom_));
                 noteMorphTarget_ = i;
                 noteMorphElapsed_ = 0.f;
@@ -450,7 +504,8 @@ void Engine::applyCommand(const Command& c)
             if (!(s.autoSpin >= -360.f))        s.autoSpin = -360.f;
             if (s.autoSpin > 360.f)             s.autoSpin = 360.f;
             const bool viewChanged = s.morphView != state_.settings.morphView;
-            if (s.autoMorphOn && !state_.settings.autoMorphOn) {
+            const bool autoEnabled = s.autoMorphOn && !state_.settings.autoMorphOn;
+            if (autoEnabled) {
                 // Switching the autonomous cursor on: start from where the
                 // manual cursor stands, keep the last heading, cruise at base
                 // speed until a bounce swings it (#4).
@@ -460,8 +515,17 @@ void Engine::applyCommand(const Command& c)
                 morphGlide_ = false;
             }
             state_.settings = s;
-            if (viewChanged)
-                surface_.rebuild(state_);   // D5: a view switch never moves the macros
+            if (viewChanged) {
+                surface_.rebuild(state_);
+                // #7 (overrides D5 for Matrix->Free): glide the macros to the
+                // Free surface target at the cursor; Free->Matrix holds them.
+                if (s.morphView == 0)
+                    startModeGlide();
+                else
+                    modeGlideActive_ = false;
+            }
+            if (autoEnabled && s.morphView == 0)
+                startModeGlide();   // #7: Auto ON glides if the macro drive changes
             break;
         }
         case CmdType::SetSnapshotPos: {
@@ -470,6 +534,7 @@ void Engine::applyCommand(const Command& c)
                 state_.snapshots[i].x = clamp01(c.x);
                 state_.snapshots[i].y = clamp01(c.y);
                 surface_.rebuild(state_);
+                modeGlideActive_ = false;   // structural edit re-evaluates instantly (#7)
                 if (state_.settings.morphView == 0)
                     evaluateSurface();
             }
@@ -660,6 +725,7 @@ void Engine::tick(float dt)
         noteOffMask_[0].store(0, std::memory_order_relaxed);
         noteOffMask_[1].store(0, std::memory_order_relaxed);
         morphGlide_ = false;
+        modeGlideActive_ = false;
         morphTargetX_ = state_.morphX;
         morphTargetY_ = state_.morphY;
         ballX_ = state_.morphX;
@@ -671,6 +737,7 @@ void Engine::tick(float dt)
 
     if (flushFlag_.exchange(false, std::memory_order_acq_rel)) {
         cancelMorphGlide();   // break smoothing continuity: jump to the target
+        cancelModeGlide();
         noteStackSize_ = 0;   // playback seek: held notes are gone
         work = true;
     }
@@ -687,9 +754,12 @@ void Engine::tick(float dt)
     const uint32_t mask = inputMask_.exchange(0, std::memory_order_acq_rel);
     if (mask != 0) {
         // A manual macro / fader / scene write takes over from the cursor
-        // glide: finish it instantly so the real-time value wins.
-        if (mask & (lowMask<uint32_t>(kMaxMacros) | (1u << 10) | (1u << 13) | (1u << 14)))
+        // glide and any mode transition: finish them instantly so the
+        // real-time value wins (#7).
+        if (mask & (lowMask<uint32_t>(kMaxMacros) | (1u << 10) | (1u << 13) | (1u << 14))) {
             cancelMorphGlide();
+            cancelModeGlide();
+        }
         for (int i = 0; i < kMaxMacros; ++i)
             if (mask & (1u << i))
                 state_.macros[i] = clamp01(macroInput_[i].load(std::memory_order_relaxed));
@@ -702,6 +772,7 @@ void Engine::tick(float dt)
                 morphTargetX_ = clamp01(morphXInput_.load(std::memory_order_relaxed));
             if (mask & (1u << 12))
                 morphTargetY_ = clamp01(morphYInput_.load(std::memory_order_relaxed));
+            cancelModeGlide();   // direct cursor control wins over the transition (#7)
             if (state_.settings.autoMorphOn) {
                 // Manual cursor movement repositions the ball (D9) - no glide,
                 // the autonomous cursor continues from the dragged point.
@@ -781,13 +852,30 @@ void Engine::tick(float dt)
 
     // Autonomous X/Y cursor (D9). It keeps moving during a note morph but the
     // morph owns the macros until it finishes; in Matrix mode only the marker
-    // moves (macros are not morphed by the cursor, D5).
-    if (state_.settings.autoMorphOn) {
+    // moves (macros are not morphed by the cursor, D5). During a mode glide
+    // the ball waits at the cursor so the transition lands without a jump (#7).
+    if (state_.settings.autoMorphOn && !modeGlideActive_) {
         tickAutoBall(dt);
         morphTargetX_ = state_.morphX;
         morphTargetY_ = state_.morphY;
         if (!noteMorphActive_ && state_.settings.morphView == 0)
             evaluateSurface();
+        work = true;
+    }
+
+    // Mode-transition glide (#7): smoothstep from the effective values at the
+    // switch to the new mode's target over smoothingMs. Mutually exclusive
+    // with the note morph (each cancels the other on start).
+    if (modeGlideActive_) {
+        modeGlideElapsed_ += dt * 1000.f;
+        float t01 = modeGlideDuration_ > 0.f ? modeGlideElapsed_ / modeGlideDuration_ : 1.f;
+        t01 = t01 > 1.f ? 1.f : t01;
+        const float s = t01 * t01 * (3.f - 2.f * t01);
+        for (int m = 0; m < kMaxMacros; ++m)
+            state_.macros[m] = modeGlideFrom_[m] + (modeGlideTo_[m] - modeGlideFrom_[m]) * s;
+        internalMacroMask_.fetch_or(state_.macroActive, std::memory_order_acq_rel);
+        if (t01 >= 1.f)
+            modeGlideActive_ = false;
         work = true;
     }
 

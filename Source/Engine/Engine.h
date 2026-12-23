@@ -57,7 +57,10 @@ private:
     void applyCommand(const Command& c);
     void applyFader();
     void loadScene(bool isA, int slot);
+    bool surfaceValues(float x, float y, float out[kMaxMacros]) const;
     void evaluateSurface();
+    void startModeGlide();
+    void cancelModeGlide();
     void cancelMorphGlide();
     void recompute();
     void resetOutBaselines();
@@ -83,6 +86,16 @@ private:
     bool  morphGlide_ = false;
 
     MorphSurface surface_;
+
+    // Mode-transition glide (#7): a Free<->Matrix view switch or Auto ON
+    // glides the macros from their current effective values to the new mode's
+    // target over smoothingMs. Direct macro/fader/cursor writes cancel it
+    // instantly; while it runs, the autonomous ball waits at the cursor.
+    bool  modeGlideActive_ = false;
+    float modeGlideFrom_[kMaxMacros] = {};
+    float modeGlideTo_[kMaxMacros] = {};
+    float modeGlideElapsed_ = 0.f;
+    float modeGlideDuration_ = 0.f;
 
     // Note-triggered morph (2b): transient, not serialized.
     bool  noteMorphActive_ = false;
