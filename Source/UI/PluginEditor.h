@@ -57,6 +57,25 @@ private:
         juce::Image image_;
     };
 
+    // ResizableCornerComponent that reports its drag so syncNativeSize() can
+    // pause while the user is actively resizing (otherwise the 30 Hz client-rect
+    // sync reverts every corner-drag tick and the drag appears to do nothing).
+    struct ResizeCorner : juce::ResizableCornerComponent {
+        ResizeCorner(juce::Component* c, juce::ComponentBoundsConstrainer* con, bool& dragging)
+            : juce::ResizableCornerComponent(c, con), dragging_(dragging) {}
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            dragging_ = true;
+            juce::ResizableCornerComponent::mouseDown(e);
+        }
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            juce::ResizableCornerComponent::mouseUp(e);
+            dragging_ = false;
+        }
+        bool& dragging_;
+    };
+
     void timerCallback() override;
     void selectMacro(int m);
     void layoutBase();
@@ -69,8 +88,10 @@ private:
     State cached_;
     float cachedOuts_[kMaxOuts] = {};
     int selectedMacro_ = 0;
-    juce::Point<int> lastNotifiedSize_;
-    juce::Point<int> snappedFrom_;   // last off-aspect host size we corrected (loop guard)
+    juce::Point<int> lastNotifiedSize_ { kWidth, kHeight };   // ctor default: don't echo it to FL
+    bool cornerDragging_ = false;    // ResizeCorner drag in progress (pause native sync)
+    bool cornerWasDragging_ = false;
+    juce::uint32 pluginResizeGraceUntilMs_ = 0; // suppress native sync while FL adapts
 
     Content content_;
     LogoBox logo_;
@@ -86,7 +107,7 @@ private:
     CurveEditor curveEditor_;
 
     juce::ComponentBoundsConstrainer constrainer_;
-    juce::ResizableCornerComponent resizeCorner_;
+    ResizeCorner resizeCorner_;
 };
 
 } // namespace bimbieras

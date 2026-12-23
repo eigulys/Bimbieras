@@ -8,6 +8,37 @@
 
 namespace bimbieras {
 
+// Resize model (#9, Option 3): FL owns the outer frame and pushes the child
+// client rect via WM_WINDOWPOSCHANGED. We do NOT auto-snap host resizes: any
+// FHD_EditorResized notify makes FL re-fit (and cap) its frame, which ratcheted
+// the window down to min and blocked edge-enlarge (FL-verified 2026-12-23).
+// Host sizes are fit-scaled uniformly; the square aspect is kept only by the
+// plugin-driven resize corner (constrainer) and the offscreen preview snap.
+// FHD_EditorResized is sent only for corner-driven resizes, never host-follow.
+// Accepted FL limitations (#9 closed 2026-12-23, see README "Žinoma FL riba:
+// lango resize"): FL frame edge drag is non-functional (resize via the corner);
+// off-aspect fit-scale can leave transient gray margins that self-heal on a
+// corner re-drag. Do not reintroduce host auto-snap — it ratchets/caps the frame.
+static constexpr juce::uint32 kGraceMs = 500;   // let FL adapt the frame after a corner resize
+
+static bool offAspect(int w, int h)
+{
+    const double idealW = static_cast<double>(h) * (static_cast<double>(PluginEditor::kWidth)
+                                                    / static_cast<double>(PluginEditor::kHeight));
+    return std::abs(idealW - static_cast<double>(w)) > 1.0;
+}
+
+// Height-preserving square snap (R12-Q4), clamped to the size limits.
+static juce::Point<int> snapSize(int h)
+{
+    const double aspect = static_cast<double>(PluginEditor::kWidth) / static_cast<double>(PluginEditor::kHeight);
+    const int sw = juce::jlimit(PluginEditor::kMinWidth, PluginEditor::kMaxWidth,
+                                static_cast<int>(std::lround(static_cast<double>(h) * aspect)));
+    const int sh = juce::jlimit(PluginEditor::kMinHeight, PluginEditor::kMaxHeight,
+                                static_cast<int>(std::lround(static_cast<double>(sw) / aspect)));
+    return { sw, sh };
+}
+
 PluginEditor::PluginEditor(BimbierasPlugin& plugin)
     : plugin_(plugin),
       macroPanel_(plugin, [this](int m) { selectMacro(m); }),
@@ -17,7 +48,7 @@ PluginEditor::PluginEditor(BimbierasPlugin& plugin)
       snapPanel_(plugin),
       notesPanel_(plugin),
       curveEditor_(plugin, [this] { curveEditor_.setVisible(false); }),
-      resizeCorner_(this, &constrainer_)
+      resizeCorner_(this, &constrainer_, cornerDragging_)
 {
     cached_ = makeDefaultState();
     setLookAndFeel(&theme_);
@@ -134,31 +165,22 @@ void PluginEditor::layoutBase()
 
 void PluginEditor::resized()
 {
-    const double aspect = static_cast<double>(kWidth) / static_cast<double>(kHeight);
-    int W = getWidth(), H = getHeight();
+    const int W = getWidth(), H = getHeight();
 
-    // Aspect snap (D10) instead of letterboxing: keep the HEIGHT and shrink the
-    // width to the content ratio (R12-Q4: the window must never grow past what
-    // the user dragged). Clamped to the size limits, then re-derived.
-    // snappedFrom_ is the loop guard - the same off-aspect size is only
-    // corrected once, so a host that pushes the size back cannot start a fight.
-    const double idealW = static_cast<double>(H) * aspect;
-    if (std::abs(idealW - static_cast<double>(W)) > 1.0) {
-        const juce::Point<int> incoming(W, H);
-        if (incoming != snappedFrom_) {
-            snappedFrom_ = incoming;
-            const int w = juce::jlimit(kMinWidth, kMaxWidth, static_cast<int>(std::lround(idealW)));
-            const int h = juce::jlimit(kMinHeight, kMaxHeight, static_cast<int>(std::lround(w / aspect)));
-            if (w != W || h != H) {
-                setSize(w, h);
-                return;
-            }
+    // Offscreen (preview): no host frame to synchronise with, snap to square now
+    // (keeps the E5 900x500 -> 700x700 verification). On-desktop host resizes are
+    // NOT snapped — FL owns the frame; a snap notify ratchets it (see top note).
+    if (!isOnDesktop() && offAspect(W, H)) {
+        const juce::Point<int> t = snapSize(H);
+        if (t.x != W || t.y != H) {
+            setSize(t.x, t.y);
+            return;
         }
     }
 
-    // Uniform scale only, never stretch one axis. With the ratio matched the
-    // centring offsets are sub-pixel, so there are no dead margins; if a host
-    // refuses the snap the content still fits (fit-scale, not clipping).
+    // Uniform scale only, never stretch one axis. At a square host size the
+    // centring offsets are sub-pixel (no dead margins); at an off-aspect host
+    // size the content fit-scales (letterbox-free fit, not clipping).
     const int cw = getWidth(), ch = getHeight();
     const float s = juce::jmin(static_cast<float>(cw) / static_cast<float>(kWidth),
                                static_cast<float>(ch) / static_cast<float>(kHeight));
@@ -169,8 +191,11 @@ void PluginEditor::resized()
 
     resizeCorner_.setBounds(cw - 16, ch - 16, 16, 16);
 
+    // Notify FL only for the plugin-driven corner resize, never for host-follow
+    // resizes: FHD_EditorResized makes FL re-fit/cap its frame (shrink ratchet +
+    // blocked edge-enlarge). The corner constrainer keeps the aspect square.
     const juce::Point<int> size(cw, ch);
-    if (isOnDesktop() && size != lastNotifiedSize_) {
+    if (isOnDesktop() && cornerDragging_ && size != lastNotifiedSize_) {
         lastNotifiedSize_ = size;
         plugin_.uiEditorResized();
     }
@@ -209,20 +234,35 @@ void PluginEditor::syncNativeSize()
 {
     if (!isOnDesktop())
         return;
+    if (cornerDragging_)
+        return;   // active corner drag: don't revert the user's resize
+    if (juce::Time::getMillisecondCounter() < pluginResizeGraceUntilMs_)
+        return;   // corner resize just ended; give FL time to honour FHD_EditorResized
     HWND hwnd = reinterpret_cast<HWND>(getWindowHandle());
     if (hwnd == nullptr)
         return;
     RECT rc;
     if (GetClientRect(hwnd, &rc)) {
         const int w = rc.right - rc.left, h = rc.bottom - rc.top;
-        if (w > 0 && h > 0 && (w != getWidth() || h != getHeight()))
+        if (w > 0 && h > 0 && (w != getWidth() || h != getHeight())) {
+            // FL already knows this size (it set the client rect). Acknowledge it
+            // so resized() won't echo FHD_EditorResized back — echoing made FL
+            // re-fit its frame every 30 Hz tick, ratcheting the window down to min.
+            lastNotifiedSize_ = { w, h };
             setSize(w, h);
+        }
     }
 }
 
 void PluginEditor::timerCallback()
 {
     plugin_.flushHostNotifications();
+
+    const juce::uint32 now = juce::Time::getMillisecondCounter();
+    if (cornerWasDragging_ && !cornerDragging_)
+        pluginResizeGraceUntilMs_ = now + kGraceMs;   // corner released: let FL adapt
+    cornerWasDragging_ = cornerDragging_;
+
     syncNativeSize();
 
     State s;
